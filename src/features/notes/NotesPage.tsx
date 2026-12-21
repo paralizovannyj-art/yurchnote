@@ -16,7 +16,7 @@ import { ConfirmDialog, EmptyState, MarkdownView, prio, toggleMarkdownCheckbox, 
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { createTask } from '../../lib/tasks'
-import { useImageUpload } from '../../lib/imageUpload'
+import { useMediaEditor } from '../../lib/imageUpload'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
 
@@ -361,7 +361,6 @@ function Editor({
 }) {
   const { patch, del, profiles, tasks, me } = useStore()
   const [title, setTitle] = useState(note.title)
-  const [content, setContent] = useState(note.content)
   const [icon, setIcon] = useState(note.icon)
   const [mode, setMode] = useState<ViewMode>(getInitialMode)
   const [wiki, setWiki] = useState<{ start: number; end: number; query: string } | null>(null)
@@ -371,13 +370,12 @@ function Editor({
   const iconRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLTextAreaElement>(null)
-  const imgUpload = useImageUpload(setContent, contentRef)
+  const bodyMedia = useMediaEditor(note.content, contentRef)
   const deletedRef = useRef(false)
-  const latestRef = useRef({ title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null })
-  latestRef.current = { title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null }
+  const latestRef = useRef({ title, content: bodyMedia.serialized, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null })
+  latestRef.current = { title, content: bodyMedia.serialized, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null }
 
   useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
-  useEffect(() => { if (document.activeElement !== contentRef.current) setContent(note.content) }, [note.content])
   useEffect(() => { if (document.activeElement !== iconRef.current) setIcon(note.icon) }, [note.icon])
 
   const changeMode = (m: ViewMode) => {
@@ -385,7 +383,7 @@ function Editor({
     localStorage.setItem('notes-view-mode', m)
   }
 
-  const dirty = title !== note.title || content !== note.content || icon !== note.icon
+  const dirty = title !== note.title || bodyMedia.serialized !== note.content || icon !== note.icon
 
   const flush = () => {
     if (deletedRef.current) return
@@ -404,11 +402,11 @@ function Editor({
   }
 
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty || bodyMedia.uploading) return
     const h = setTimeout(flush, 600)
     return () => clearTimeout(h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, content, icon])
+  }, [title, bodyMedia.serialized, bodyMedia.uploading, icon])
 
   useEffect(() => {
     return () => flush()
@@ -435,13 +433,13 @@ function Editor({
 
   const insertWikiTask = (taskTitle: string) => {
     if (!wiki) return
-    const before = content.slice(0, wiki.start)
-    const after = content.slice(wiki.end)
+    const before = bodyMedia.text.slice(0, wiki.start)
+    const after = bodyMedia.text.slice(wiki.end)
     const suffix = after.startsWith(']]') ? after.slice(2) : after
     const inserted = `[[${taskTitle}]]`
     const next = before + inserted + suffix
     const nextCursor = before.length + inserted.length
-    setContent(next)
+    bodyMedia.setText(next)
     setWiki(null)
     requestAnimationFrame(() => {
       if (contentRef.current) {
@@ -460,15 +458,15 @@ function Editor({
   const insertSnippet = (beforeText: string, afterText = '', triggerWiki = false) => {
     const el = contentRef.current
     if (!el) {
-      setContent((c) => c + beforeText + afterText)
+      bodyMedia.setText((c) => c + beforeText + afterText)
       return
     }
     const start = el.selectionStart
     const end = el.selectionEnd
-    const selected = content.slice(start, end)
-    const next = content.slice(0, start) + beforeText + selected + afterText + content.slice(end)
+    const selected = bodyMedia.text.slice(start, end)
+    const next = bodyMedia.text.slice(0, start) + beforeText + selected + afterText + bodyMedia.text.slice(end)
     const caret = start + beforeText.length + selected.length
-    setContent(next)
+    bodyMedia.setText(next)
     requestAnimationFrame(() => {
       el.focus()
       el.setSelectionRange(caret, caret)
@@ -507,13 +505,13 @@ function Editor({
       const el = e.currentTarget
       const pos = el.selectionStart
       if (pos !== el.selectionEnd) return
-      const lineStart = content.lastIndexOf('\n', pos - 1) + 1
-      const currentLine = content.slice(lineStart, pos)
+      const lineStart = bodyMedia.text.lastIndexOf('\n', pos - 1) + 1
+      const currentLine = bodyMedia.text.slice(lineStart, pos)
       const emptyCb = currentLine.match(/^(\s*[-*+]\s+)\[[ xX]\]\s*$/)
       if (emptyCb) {
         e.preventDefault()
-        const next = content.slice(0, lineStart) + content.slice(pos)
-        setContent(next)
+        const next = bodyMedia.text.slice(0, lineStart) + bodyMedia.text.slice(pos)
+        bodyMedia.setText(next)
         requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart))
         return
       }
@@ -521,18 +519,18 @@ function Editor({
       if (cbLine) {
         e.preventDefault()
         const ins = `\n${cbLine[1]}[ ] `
-        const next = content.slice(0, pos) + ins + content.slice(pos)
+        const next = bodyMedia.text.slice(0, pos) + ins + bodyMedia.text.slice(pos)
         const nextPos = pos + ins.length
-        setContent(next)
+        bodyMedia.setText(next)
         requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos))
       }
     }
   }
 
   const handleToggleCheckbox = (lineIndex: number) => {
-    const next = toggleMarkdownCheckbox(content, lineIndex)
-    if (next === content) return
-    setContent(next)
+    const next = toggleMarkdownCheckbox(bodyMedia.serialized, lineIndex)
+    if (next === bodyMedia.serialized) return
+    bodyMedia.replaceFromMarkdown(next)
     patch('notes', note.id, {
       content: next,
       updated_at: new Date().toISOString(),
@@ -600,8 +598,8 @@ function Editor({
         </span>
         {showEditor && (
           <div className="note-toolbar">
-            <button type="button" className="tool-btn" onClick={imgUpload.openFilePicker} disabled={imgUpload.uploading} title="Прикрепить картинку или GIF (также Ctrl+V)">
-              <ImagePlus size={13} />{imgUpload.uploading ? 'Загрузка…' : 'Картинка'}
+            <button type="button" className="tool-btn" onClick={bodyMedia.openFilePicker} disabled={bodyMedia.uploading} title="Прикрепить картинку или GIF (также Ctrl+V)">
+              <ImagePlus size={13} />{bodyMedia.uploading ? 'Загрузка…' : 'Картинка'}
             </button>
             <button type="button" className="tool-btn" onClick={() => insertSnippet('\n- [ ] ')} title="Вставить чек-бокс (- [ ])">
               <CheckSquare size={13} />Чек-бокс
@@ -654,32 +652,33 @@ function Editor({
 
       <div className={'note-body' + (mode === 'split' ? ' split' : '')}>
         {showEditor && (
-          <textarea
-            ref={contentRef}
-            className="note-textarea"
-            placeholder={'Пишите диздок здесь.\n\n• Ctrl+V или перетащите картинку / GIF\n• - [ ] Чек-лист (Enter продолжает список)\n• [[Название задачи]] — быстрая ссылка на задачу'}
-            value={content}
-            onChange={(e) => {
-              setContent(e.target.value)
-              updateWiki(e.target.value, e.target.selectionStart)
-            }}
-            onClick={(e) => updateWiki(e.currentTarget.value, e.currentTarget.selectionStart)}
-            onKeyDown={onEditorKeyDown}
-            onPaste={imgUpload.onPaste}
-            onDragOver={imgUpload.onDragOver}
-            onDrop={imgUpload.onDrop}
-          />
+          <div className="note-edit-pane" onDragOver={bodyMedia.onDragOver} onDrop={bodyMedia.onDrop}>
+            <textarea
+              ref={contentRef}
+              className="note-textarea"
+              placeholder={'Пишите диздок здесь.\n\n• Ctrl+V или перетащите картинку / GIF\n• - [ ] Чек-лист (Enter продолжает список)\n• [[Название задачи]] — быстрая ссылка на задачу'}
+              value={bodyMedia.text}
+              onChange={(e) => {
+                bodyMedia.setText(e.target.value)
+                updateWiki(e.target.value, e.target.selectionStart)
+              }}
+              onClick={(e) => updateWiki(e.currentTarget.value, e.currentTarget.selectionStart)}
+              onKeyDown={onEditorKeyDown}
+              onPaste={bodyMedia.onPaste}
+            />
+            {bodyMedia.renderGallery()}
+          </div>
         )}
         {showPreview && (
           <div className="md note-preview">
-            {content.trim()
-              ? <MarkdownView onToggleCheckbox={handleToggleCheckbox}>{content}</MarkdownView>
+            {bodyMedia.serialized.trim()
+              ? <MarkdownView onToggleCheckbox={handleToggleCheckbox}>{bodyMedia.serialized}</MarkdownView>
               : <span className="muted">Здесь появится предпросмотр заметки…</span>}
           </div>
         )}
       </div>
 
-      {imgUpload.fileInput}
+      {bodyMedia.fileInput}
       {confirm && (
         <ConfirmDialog
           text={`Заметка «${note.title}» будет удалена.`}

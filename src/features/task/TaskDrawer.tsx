@@ -7,7 +7,7 @@ import { useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
-import { useImageUpload } from '../../lib/imageUpload'
+import { useMediaEditor } from '../../lib/imageUpload'
 import type { Priority, Subtask, Task } from '../../data/types'
 
 function SortableSubtask({
@@ -63,10 +63,8 @@ function Inner({
 }) {
   const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = useStore()
   const [title, setTitle] = useState(task.title)
-  const [desc, setDesc] = useState(task.description)
   const [descPreview, setDescPreview] = useState(false)
   const [newSub, setNewSub] = useState('')
-  const [comment, setComment] = useState('')
   const [linking, setLinking] = useState(false)
   const [linkQuery, setLinkQuery] = useState('')
   const [confirm, setConfirm] = useState(false)
@@ -75,11 +73,11 @@ function Inner({
   const titleRef = useRef<HTMLInputElement>(null)
   const descRef = useRef<HTMLTextAreaElement>(null)
   const commentRef = useRef<HTMLTextAreaElement>(null)
-  const descUpload = useImageUpload(setDesc, descRef, () => setDescPreview(false))
-  const commentUpload = useImageUpload(setComment, commentRef)
+  const descMedia = useMediaEditor(task.description, descRef, () => setDescPreview(false))
+  const commentMedia = useMediaEditor('', commentRef)
   const deletedRef = useRef(false)
-  const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
-  latestRef.current = { title, desc, taskTitle: task.title, taskDesc: task.description }
+  const latestRef = useRef({ title, desc: descMedia.serialized, taskTitle: task.title, taskDesc: task.description })
+  latestRef.current = { title, desc: descMedia.serialized, taskTitle: task.title, taskDesc: task.description }
 
   useEffect(() => {
     if (!me) return
@@ -100,10 +98,6 @@ function Inner({
     if (document.activeElement !== titleRef.current) setTitle(task.title)
   }, [task.title])
 
-  useEffect(() => {
-    if (document.activeElement !== descRef.current) setDesc(task.description)
-  }, [task.description])
-
   const flushEdits = useCallback(() => {
     if (deletedRef.current) return
     const cur = latestRef.current
@@ -115,7 +109,7 @@ function Inner({
   }, [patch, task.id])
 
   useEffect(() => {
-    if (!editing || desc === task.description) return
+    if (!editing || descMedia.uploading || descMedia.serialized === task.description) return
     const h = setTimeout(() => {
       if (!deletedRef.current && latestRef.current.desc !== latestRef.current.taskDesc) {
         patch('tasks', task.id, { description: latestRef.current.desc })
@@ -123,7 +117,7 @@ function Inner({
     }, 500)
     return () => clearTimeout(h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [desc, editing])
+  }, [descMedia.serialized, descMedia.uploading, editing])
 
   useEffect(() => {
     return () => flushEdits()
@@ -209,9 +203,10 @@ function Inner({
   }
 
   const addComment = () => {
-    if (!comment.trim()) return
-    add('comments', { id: uid(), task_id: task.id, author_id: me?.id ?? null, body: comment.trim(), created_at: new Date().toISOString() })
-    setComment('')
+    const body = commentMedia.serialized.trim()
+    if (!body || commentMedia.uploading) return
+    add('comments', { id: uid(), task_id: task.id, author_id: me?.id ?? null, body, created_at: new Date().toISOString() })
+    commentMedia.reset()
   }
 
   const toggleLabel = (id: string) =>
@@ -355,27 +350,28 @@ function Inner({
                 </div>
               )
             })}
-            <textarea
-              ref={commentRef}
-              className="input"
-              rows={2}
-              placeholder="Написать комментарий… (Ctrl+V — скрин, Ctrl+Enter — отправить)"
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !commentUpload.uploading && addComment()}
-              onPaste={commentUpload.onPaste}
-              onDragOver={commentUpload.onDragOver}
-              onDrop={commentUpload.onDrop}
-            />
+            <div className="media-editor-box compact" onDragOver={commentMedia.onDragOver} onDrop={commentMedia.onDrop}>
+              <textarea
+                ref={commentRef}
+                className="media-textarea"
+                rows={2}
+                placeholder="Написать комментарий… (Ctrl+V — скрин, Ctrl+Enter — отправить)"
+                value={commentMedia.text}
+                onChange={(e) => commentMedia.setText(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !commentMedia.uploading && addComment()}
+                onPaste={commentMedia.onPaste}
+              />
+              {commentMedia.renderGallery(true)}
+            </div>
             <div className="row-actions" style={{ alignItems: 'center' }}>
-              <button type="button" className="tool-btn" style={{ marginRight: 'auto' }} onClick={commentUpload.openFilePicker} disabled={commentUpload.uploading} title="Прикрепить скрин или GIF">
-                <ImagePlus size={13} />{commentUpload.uploading ? 'Загрузка…' : 'Скрин / GIF'}
+              <button type="button" className="tool-btn" style={{ marginRight: 'auto' }} onClick={commentMedia.openFilePicker} disabled={commentMedia.uploading} title="Прикрепить скрин или GIF">
+                <ImagePlus size={13} />{commentMedia.uploading ? 'Загрузка…' : 'Скрин / GIF'}
               </button>
-              <button type="button" className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUpload.uploading}>
-                {commentUpload.uploading ? 'Загрузка…' : 'Отправить'}
+              <button type="button" className="btn primary sm" onClick={addComment} disabled={!commentMedia.serialized.trim() || commentMedia.uploading}>
+                {commentMedia.uploading ? 'Загрузка…' : 'Отправить'}
               </button>
             </div>
-            {commentUpload.fileInput}
+            {commentMedia.fileInput}
           </div>
         </div>
       ) : (
@@ -385,8 +381,8 @@ function Inner({
               <Pencil size={12} />Редактирование
             </span>
             <div className="task-view-actions">
-              <button type="button" className="btn primary sm" onClick={finishEditing}>
-                <Check size={14} />Готово
+              <button type="button" className="btn primary sm" onClick={finishEditing} disabled={descMedia.uploading}>
+                <Check size={14} />{descMedia.uploading ? 'Загрузка…' : 'Готово'}
               </button>
               <button type="button" className="icon-btn" onClick={onClose} title="Закрыть"><X size={18} /></button>
             </div>
@@ -450,8 +446,8 @@ function Inner({
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
               <label>Описание</label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button type="button" className="tool-btn" onClick={descUpload.openFilePicker} disabled={descUpload.uploading} title="Прикрепить скрин или GIF (Ctrl+V)">
-                  <ImagePlus size={12} />{descUpload.uploading ? 'Загрузка…' : 'Скрин'}
+                <button type="button" className="tool-btn" onClick={descMedia.openFilePicker} disabled={descMedia.uploading} title="Прикрепить скрин или GIF (Ctrl+V)">
+                  <ImagePlus size={12} />{descMedia.uploading ? 'Загрузка…' : 'Скрин'}
                 </button>
                 <div className="seg">
                   <button type="button" className={!descPreview ? 'on' : ''} onClick={() => setDescPreview(false)}>Правка</button>
@@ -459,10 +455,27 @@ function Inner({
                 </div>
               </div>
             </div>
-            {descPreview
-              ? <div className="task-view-desc md">{desc.trim() ? <MarkdownView onToggleCheckbox={(line) => { const next = toggleMarkdownCheckbox(desc, line); setDesc(next); patch('tasks', task.id, { description: next }) }}>{desc}</MarkdownView> : <span className="muted">Описания нет.</span>}</div>
-              : <textarea ref={descRef} className="input" rows={5} placeholder="Поддерживается Markdown и вставка скринов по Ctrl+V" value={desc} onChange={(e) => setDesc(e.target.value)} onPaste={descUpload.onPaste} onDragOver={descUpload.onDragOver} onDrop={descUpload.onDrop} />}
-            {descUpload.fileInput}
+            {descPreview ? (
+              <div className="task-view-desc md">
+                {descMedia.serialized.trim()
+                  ? <MarkdownView onToggleCheckbox={(line) => { const next = toggleMarkdownCheckbox(descMedia.serialized, line); descMedia.replaceFromMarkdown(next); patch('tasks', task.id, { description: next }) }}>{descMedia.serialized}</MarkdownView>
+                  : <span className="muted">Описания нет.</span>}
+              </div>
+            ) : (
+              <div className="media-editor-box" onDragOver={descMedia.onDragOver} onDrop={descMedia.onDrop}>
+                <textarea
+                  ref={descRef}
+                  className="media-textarea"
+                  rows={5}
+                  placeholder="Поддерживается Markdown и вставка скринов по Ctrl+V"
+                  value={descMedia.text}
+                  onChange={(e) => descMedia.setText(e.target.value)}
+                  onPaste={descMedia.onPaste}
+                />
+                {descMedia.renderGallery()}
+              </div>
+            )}
+            {descMedia.fileInput}
           </div>
 
           <div className="field">
@@ -540,8 +553,8 @@ function Inner({
             <button type="button" className="btn danger ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirm(true)}>
               <Trash2 size={15} />Удалить задачу
             </button>
-            <button type="button" className="btn primary" onClick={finishEditing}>
-              <Check size={15} />Готово
+            <button type="button" className="btn primary" onClick={finishEditing} disabled={descMedia.uploading}>
+              <Check size={15} />{descMedia.uploading ? 'Загрузка…' : 'Готово'}
             </button>
           </div>
         </div>
