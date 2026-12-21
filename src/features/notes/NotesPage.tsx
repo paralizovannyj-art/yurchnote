@@ -14,13 +14,12 @@ import {
 } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { ConfirmDialog, EmptyState, useEsc } from '../../components/ui'
+import { EmojiPicker } from '../../components/EmojiPicker'
 import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { posBetween, uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
-
-const NOTE_EMOJIS = ['🎮', '📜', '🎨', '⚙️', '🎵', '🗺️', '👾', '⚔️', '🧩', '💡', '🧪', '🏆', '📄']
 
 const byNotePos = (a: Note, b: Note) =>
   (a.position ?? 0) - (b.position ?? 0) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
@@ -579,25 +578,11 @@ function Editor({
                 </button>
                 {iconPicker && !locked && (
                   <div className="gdd-icon-popover glass">
-                    <input
-                      className="input emoji-custom"
+                    <EmojiPicker
                       value={icon}
-                      maxLength={4}
-                      onChange={(e) => setIcon(e.target.value)}
-                      placeholder="📄"
+                      onChange={(em) => { setIcon(em); setIconPicker(false) }}
+                      onCustomChange={setIcon}
                     />
-                    <div className="emoji-presets">
-                      {NOTE_EMOJIS.map((em) => (
-                        <button
-                          key={em}
-                          type="button"
-                          className={'emoji-btn' + (icon === em ? ' on' : '')}
-                          onClick={() => { setIcon(em); setIconPicker(false) }}
-                        >
-                          {em}
-                        </button>
-                      ))}
-                    </div>
                   </div>
                 )}
               </div>

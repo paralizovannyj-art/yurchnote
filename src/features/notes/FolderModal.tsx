@@ -1,10 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useStore } from '../../store'
 import { Modal, PALETTE, Swatches } from '../../components/ui'
+import { EmojiPicker } from '../../components/EmojiPicker'
 import { uid } from '../../lib/positions'
 import type { NoteFolder } from '../../data/types'
-
-const EMOJI_PRESETS = ['📁', '🎮', '📜', '🎨', '⚙️', '🎵', '🗺️', '👾', '🧪', '💡']
 
 export function FolderModal({
   folder,
@@ -51,28 +50,7 @@ export function FolderModal({
       <form onSubmit={submit} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="field">
           <label>Иконка</label>
-          <div className="emoji-row">
-            <input
-              className="input emoji-custom"
-              value={icon}
-              maxLength={4}
-              onChange={(e) => setIcon(e.target.value)}
-              title="Свой эмодзи"
-              aria-label="Эмодзи папки"
-            />
-            <div className="emoji-presets">
-              {EMOJI_PRESETS.map((em) => (
-                <button
-                  key={em}
-                  type="button"
-                  className={'emoji-btn' + (icon === em ? ' on' : '')}
-                  onClick={() => setIcon(em)}
-                >
-                  {em}
-                </button>
-              ))}
-            </div>
-          </div>
+          <EmojiPicker value={icon} onChange={setIcon} onCustomChange={setIcon} />
         </div>
 
         <div className="field">
