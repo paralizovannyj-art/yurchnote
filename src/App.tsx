@@ -6,7 +6,6 @@ import { Toasts, useOpenTask, Backdrop } from './components/ui'
 import LoginPage from './features/auth/LoginPage'
 import BoardPage from './features/board/BoardPage'
 import ListPage from './features/list/ListPage'
-import RoadmapPage from './features/roadmap/RoadmapPage'
 import NotesPage from './features/notes/NotesPage'
 import SettingsPage from './features/settings/SettingsPage'
 import TaskDrawer from './features/task/TaskDrawer'
@@ -49,7 +48,6 @@ export default function App() {
         <Routes>
           <Route path="/" element={<BoardPage />} />
           <Route path="/list" element={<ListPage />} />
-          <Route path="/roadmap" element={<RoadmapPage />} />
           <Route path="/notes" element={<NotesPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />

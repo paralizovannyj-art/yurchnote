@@ -1,9 +1,8 @@
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { CalendarDays, Diamond } from 'lucide-react'
+import { Diamond } from 'lucide-react'
 import { useStore } from '../../store'
 import { Avatar, LabelChip, prio } from '../../components/ui'
-import { fmtShort, isOverdue } from '../../lib/dates'
 import type { Task } from '../../data/types'
 
 export default function TaskCard({
@@ -70,11 +69,6 @@ export default function TaskCard({
           <span className="dot" style={{ background: p.color }} />
           <span>{p.label}</span>
         </span>
-        {task.due_date && (
-          <span className={'meta-item' + (!finished && isOverdue(task.due_date) ? ' overdue' : '')}>
-            <CalendarDays size={12} />{fmtShort(task.due_date)}
-          </span>
-        )}
         <span style={{ marginLeft: 'auto' }}><Avatar user={user} size={20} /></span>
       </div>
     </div>

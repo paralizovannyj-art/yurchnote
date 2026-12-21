@@ -1,12 +1,8 @@
 import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
-const DB_KEY = 'planner-demo-db-v2'
+const DB_KEY = 'planner-demo-db-v3'
 const USER_KEY = 'planner-demo-user'
 
-const iso = (offsetDays: number) => {
-  const d = new Date(); d.setDate(d.getDate() + offsetDays)
-  return d.toISOString().slice(0, 10)
-}
 const now = () => new Date().toISOString()
 
 function seed(): Snapshot {
@@ -27,35 +23,35 @@ function seed(): Snapshot {
     { id: 'l5', name: 'Баг', color: '#ff453a' },
   ]
   const milestones: Snapshot['milestones'] = [
-    { id: 'm1', title: 'Предпродакшн', description: 'Концепт, референсы и базовый диздок', start_date: iso(-45), end_date: iso(-15), color: '#8b5cf6', position: 1, status: 'done' as StageStatus, created_at: now() },
-    { id: 'm2', title: 'Прототип', description: 'Основная механика, управление и тестовый уровень', start_date: iso(-14), end_date: iso(25), color: '#0a84ff', position: 2, status: 'active' as StageStatus, created_at: now() },
-    { id: 'm3', title: 'Продакшн', description: 'Контент, уровни, арт, враги и саундтрек', start_date: iso(26), end_date: iso(110), color: '#14b8a6', position: 3, status: 'upcoming' as StageStatus, created_at: now() },
-    { id: 'm4', title: 'Полировка', description: 'Баланс, оптимизация, эффекты и фикс багов', start_date: iso(111), end_date: iso(150), color: '#ff9f0a', position: 4, status: 'upcoming' as StageStatus, created_at: now() },
-    { id: 'm5', title: 'Релиз', description: 'Страница в магазине, трейлер и запуск', start_date: iso(151), end_date: iso(175), color: '#ec4899', position: 5, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm1', title: 'Предпродакшн', description: 'Концепт, референсы и базовый диздок', start_date: null, end_date: null, color: '#8b5cf6', position: 1, status: 'done' as StageStatus, created_at: now() },
+    { id: 'm2', title: 'Прототип', description: 'Основная механика, управление и тестовый уровень', start_date: null, end_date: null, color: '#0a84ff', position: 2, status: 'active' as StageStatus, created_at: now() },
+    { id: 'm3', title: 'Продакшн', description: 'Контент, уровни, арт, враги и саундтрек', start_date: null, end_date: null, color: '#14b8a6', position: 3, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm4', title: 'Полировка', description: 'Баланс, оптимизация, эффекты и фикс багов', start_date: null, end_date: null, color: '#ff9f0a', position: 4, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm5', title: 'Релиз', description: 'Страница в магазине, трейлер и запуск', start_date: null, end_date: null, color: '#ec4899', position: 5, status: 'upcoming' as StageStatus, created_at: now() },
   ]
   const checkpoints: Snapshot['checkpoints'] = [
-    { id: 'cp1', milestone_id: 'm1', title: 'Диздок ядра', target_date: iso(-20), done: true, position: 1, created_at: now() },
-    { id: 'cp2', milestone_id: 'm2', title: 'Играбельный билд', target_date: iso(12), done: false, position: 1, created_at: now() },
-    { id: 'cp3', milestone_id: 'm2', title: 'Внутренний плейтест', target_date: iso(22), done: false, position: 2, created_at: now() },
-    { id: 'cp4', milestone_id: 'm3', title: 'Вертикальный срез', target_date: iso(65), done: false, position: 1, created_at: now() },
-    { id: 'cp5', milestone_id: 'm5', title: 'Демо в Steam', target_date: iso(165), done: false, position: 1, created_at: now() },
+    { id: 'cp1', milestone_id: 'm1', title: 'Диздок ядра', target_date: null, done: true, position: 1, created_at: now() },
+    { id: 'cp2', milestone_id: 'm2', title: 'Играбельный билд', target_date: null, done: false, position: 1, created_at: now() },
+    { id: 'cp3', milestone_id: 'm2', title: 'Внутренний плейтест', target_date: null, done: false, position: 2, created_at: now() },
+    { id: 'cp4', milestone_id: 'm3', title: 'Вертикальный срез', target_date: null, done: false, position: 1, created_at: now() },
+    { id: 'cp5', milestone_id: 'm5', title: 'Демо в Steam', target_date: null, done: false, position: 1, created_at: now() },
   ]
-  type T = [string, string, string, string, string | null, string | null, string, string[], string[], string | null]
+  type T = [string, string, string, string, string | null, string | null, string, string[], string[]]
   const tdata: T[] = [
-    ['Выбрать игровой движок', '', 'c5', 'm1', 'cp1', 'u1', 'high', ['l3'], [], iso(-35)],
-    ['Структура проекта в репозитории', '', 'c5', 'm1', 'cp1', 'u3', 'medium', ['l3'], [], iso(-20)],
-    ['Управление персонажем', 'Бег, прыжок, рывок. Настроить ощущение от управления.', 'c3', 'm2', 'cp2', 'u1', 'high', ['l1', 'l3'], ['t4', 't6'], iso(5)],
-    ['Скетчи главного героя', 'Три варианта силуэта.', 'c3', 'm2', 'cp2', 'u2', 'medium', ['l2'], ['t3'], iso(3)],
-    ['Система здоровья', '', 'c2', 'm2', 'cp3', 'u3', 'medium', ['l3'], [], iso(10)],
-    ['Персонаж проваливается сквозь пол', 'Воспроизводится на втором уровне.', 'c2', 'm2', 'cp2', 'u3', 'urgent', ['l5'], ['t3'], iso(-1)],
-    ['Настроить камеру', '', 'c4', 'm2', 'cp3', 'u1', 'medium', ['l3'], [], iso(1)],
-    ['Саундтрек главной темы', 'Референсы в заметках.', 'c1', 'm3', 'cp4', 'u2', 'low', ['l4'], [], null],
-    ['Идея: механика времени', 'Замедление времени при прицеливании.', 'c1', 'm3', null, null, 'medium', ['l1'], [], null],
-    ['Меню паузы и настройки звука', '', 'c2', 'm4', null, 'u1', 'low', ['l3'], [], null],
+    ['Выбрать игровой движок', '', 'c5', 'm1', 'cp1', 'u1', 'high', ['l3'], []],
+    ['Структура проекта в репозитории', '', 'c5', 'm1', 'cp1', 'u3', 'medium', ['l3'], []],
+    ['Управление персонажем', 'Бег, прыжок, рывок. Настроить ощущение от управления.', 'c3', 'm2', 'cp2', 'u1', 'high', ['l1', 'l3'], ['t4', 't6']],
+    ['Скетчи главного героя', 'Три варианта силуэта.', 'c3', 'm2', 'cp2', 'u2', 'medium', ['l2'], ['t3']],
+    ['Система здоровья', '', 'c2', 'm2', 'cp3', 'u3', 'medium', ['l3'], []],
+    ['Персонаж проваливается сквозь пол', 'Воспроизводится на втором уровне.', 'c2', 'm2', 'cp2', 'u3', 'urgent', ['l5'], ['t3']],
+    ['Настроить камеру', '', 'c4', 'm2', 'cp3', 'u1', 'medium', ['l3'], []],
+    ['Саундтрек главной темы', 'Референсы в заметках.', 'c1', 'm3', 'cp4', 'u2', 'low', ['l4'], []],
+    ['Идея: механика времени', 'Замедление времени при прицеливании.', 'c1', 'm3', null, null, 'medium', ['l1'], []],
+    ['Меню паузы и настройки звука', '', 'c2', 'm4', null, 'u1', 'low', ['l3'], []],
   ]
-  const tasks = tdata.map(([title, description, column_id, milestone_id, checkpoint_id, assignee_id, priority, label_ids, related_ids, due_date], i) => ({
+  const tasks = tdata.map(([title, description, column_id, milestone_id, checkpoint_id, assignee_id, priority, label_ids, related_ids], i) => ({
     id: `t${i + 1}`, title, description, column_id, milestone_id, checkpoint_id, assignee_id,
-    priority: priority as 'low', label_ids, related_ids, due_date, position: i + 1,
+    priority: priority as 'low', label_ids, related_ids, due_date: null, position: i + 1,
     created_by: 'u1', created_at: now(), updated_at: now(),
   }))
   const subtasks = [

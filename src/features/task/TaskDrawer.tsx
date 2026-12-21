@@ -201,11 +201,6 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
           <select className="select" value={task.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
             {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select></div>
-        <div className="prop"><label>Дедлайн</label>
-          <div style={{ display: 'flex', gap: 6 }}>
-            <input type="date" className="input" value={task.due_date ?? ''} onChange={(e) => set({ due_date: e.target.value || null })} />
-            {task.due_date && <button className="icon-btn" onClick={() => set({ due_date: null })} title="Убрать срок"><X size={15} /></button>}
-          </div></div>
         <div className="prop" style={{ alignItems: 'start', paddingTop: 4 }}><label>Теги</label>
           <div className="label-picker">
             {labels.length === 0 && <span className="muted">Добавьте метки в настройках</span>}

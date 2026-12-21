@@ -2,11 +2,10 @@ import { useMemo, useState } from 'react'
 import { Search, ArrowUp, ArrowDown, Plus } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, LabelChip, PriorityBadge, EmptyState, useOpenTask, PRIORITIES } from '../../components/ui'
-import { fmtShort, isOverdue } from '../../lib/dates'
 import { createTask } from '../../lib/tasks'
 import type { Task } from '../../data/types'
 
-type SortKey = 'title' | 'status' | 'assignee' | 'priority' | 'milestone' | 'due'
+type SortKey = 'title' | 'status' | 'assignee' | 'priority' | 'milestone'
 
 export default function ListPage() {
   const { tasks, columns, profiles, labels, milestones } = useStore()
@@ -35,7 +34,6 @@ export default function ListPage() {
       assignee: (a, b) => name(a.assignee_id, profiles).localeCompare(name(b.assignee_id, profiles), 'ru'),
       priority: (a, b) => prioIdx(b.priority) - prioIdx(a.priority),
       milestone: (a, b) => name(a.milestone_id, milestones).localeCompare(name(b.milestone_id, milestones), 'ru'),
-      due: (a, b) => (a.due_date ?? '9999').localeCompare(b.due_date ?? '9999'),
     }
     r = [...r].sort(sort ? (a, b) => cmp[sort.key](a, b) * sort.dir : (a, b) => colIdx(a.column_id) - colIdx(b.column_id) || a.position - b.position)
     return r
@@ -59,7 +57,6 @@ export default function ListPage() {
         <td><PriorityBadge value={t.priority} /></td>
         <td><div className="cell-flex" style={{ flexWrap: 'wrap', gap: 4 }}>{labels.filter((l) => t.label_ids.includes(l.id)).map((l) => <LabelChip key={l.id} label={l} />)}</div></td>
         <td>{ms ? <span className="meta-item"><span className="dot" style={{ background: ms.color }} />{ms.title}</span> : <span className="muted">—</span>}</td>
-        <td className={!col?.is_done && isOverdue(t.due_date) ? '' : 'muted'} style={!col?.is_done && isOverdue(t.due_date) ? { color: 'var(--danger)' } : undefined}>{fmtShort(t.due_date) || '—'}</td>
       </tr>
     )
   }
@@ -89,13 +86,13 @@ export default function ListPage() {
       <div className="page-body">
         {rows.length === 0 ? <EmptyState>Задач не найдено</EmptyState> : (
           <div className="glass table-wrap"><table className="table">
-            <thead><tr>{th('title', 'Задача')}{th('status', 'Статус')}{th('assignee', 'Исполнитель')}{th('priority', 'Приоритет')}<th style={{ cursor: 'default' }}>Метки</th>{th('milestone', 'Этап')}{th('due', 'Срок')}</tr></thead>
+            <thead><tr>{th('title', 'Задача')}{th('status', 'Статус')}{th('assignee', 'Исполнитель')}{th('priority', 'Приоритет')}<th style={{ cursor: 'default' }}>Метки</th>{th('milestone', 'Этап')}</tr></thead>
             <tbody>
               {group
                 ? cols.map((c) => {
                     const rs = rows.filter((t) => t.column_id === c.id)
                     if (!rs.length) return null
-                    return [<tr key={'g' + c.id} className="group-row"><td colSpan={7}>{c.title} <span className="muted">{rs.length}</span></td></tr>, ...rs.map(renderRow)]
+                    return [<tr key={'g' + c.id} className="group-row"><td colSpan={6}>{c.title} <span className="muted">{rs.length}</span></td></tr>, ...rs.map(renderRow)]
                   })
                 : rows.map(renderRow)}
             </tbody>

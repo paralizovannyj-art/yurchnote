@@ -4,7 +4,6 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dn
 import { CSS } from '@dnd-kit/utilities'
 import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Minus, Pencil, Plus, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { fmtShort } from '../../lib/dates'
 import { uid } from '../../lib/positions'
 import type { Checkpoint, Milestone, StageStatus } from '../../data/types'
 
@@ -48,7 +47,7 @@ function CheckpointPill({
       ref={setNodeRef}
       className={'cp-chip' + (cp.done ? ' done' : '') + (selected ? ' sel' : '') + (isOver ? ' over' : '')}
       onClick={(e) => { e.stopPropagation(); onSelect() }}
-      title={cp.target_date ? `${cp.title} · до ${fmtShort(cp.target_date)}` : cp.title}
+      title={cp.title}
     >
       <button
         type="button"
@@ -59,7 +58,6 @@ function CheckpointPill({
         {cp.done ? <Check size={10} /> : <Diamond size={9} />}
       </button>
       <span className="cp-title">{cp.title}</span>
-      {cp.target_date && <span className="cp-date">{fmtShort(cp.target_date)}</span>}
       {taskCount > 0 && <span className="cp-count">{doneCount}/{taskCount}</span>}
       <button
         type="button"
@@ -109,7 +107,6 @@ function StageNode({
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'drop-stage:' + stage.id, disabled: !isDraggingTask })
   const [addingCp, setAddingCp] = useState(false)
   const [cpTitle, setCpTitle] = useState('')
-  const [cpDate, setCpDate] = useState('')
 
   const pct = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (stage.status === 'done' ? 100 : 0)
 
@@ -120,13 +117,12 @@ function StageNode({
       id: uid(),
       milestone_id: stage.id,
       title: cpTitle.trim(),
-      target_date: cpDate || null,
+      target_date: null,
       done: false,
       position: pos,
       created_at: new Date().toISOString(),
     })
     setCpTitle('')
-    setCpDate('')
     setAddingCp(false)
   }
 
@@ -160,11 +156,6 @@ function StageNode({
             </span>
             <span>{STATUS_LABEL[stage.status]}</span>
           </button>
-          {(stage.start_date || stage.end_date) && (
-            <span className="stage-dates">
-              {fmtShort(stage.start_date)}{stage.start_date && stage.end_date ? ' — ' : ''}{fmtShort(stage.end_date)}
-            </span>
-          )}
           <div className="stage-actions" onClick={(e) => e.stopPropagation()}>
             <button type="button" className="icon-btn sm" onClick={onEdit} title="Редактировать этап"><Pencil size={13} /></button>
             <button type="button" className="icon-btn sm drag-handle" title="Переместить этап" {...attributes} {...listeners}><GripVertical size={13} /></button>
@@ -210,14 +201,8 @@ function StageNode({
                   onChange={(e) => setCpTitle(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') submitCp()
-                    if (e.key === 'Escape') { setAddingCp(false); setCpTitle(''); setCpDate('') }
+                    if (e.key === 'Escape') { setAddingCp(false); setCpTitle('') }
                   }}
-                />
-                <input
-                  type="date"
-                  className="input sm cp-date-in"
-                  value={cpDate}
-                  onChange={(e) => setCpDate(e.target.value)}
                 />
                 <button type="button" className="btn primary sm" onClick={submitCp} disabled={!cpTitle.trim()}>ОК</button>
                 <button type="button" className="icon-btn sm" onClick={() => setAddingCp(false)}><X size={13} /></button>
