@@ -18,6 +18,7 @@ import { EmojiPicker } from '../../components/EmojiPicker'
 import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { posBetween, uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
+import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
 
@@ -606,6 +607,37 @@ function Editor({
               )}
             </div>
 
+            {!locked && !content.trim() && (
+              <div className="template-bar">
+                <span className="template-bar-label">Шаблон:</span>
+                {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="template-chip"
+                    onClick={() => {
+                      setContent(tpl.noteBody)
+                      editorApiRef.current?.setMarkdown(tpl.noteBody)
+                      setIcon(tpl.icon)
+                      if (!title.trim() || title.trim() === 'Без названия') {
+                        setTitle(tpl.defaultNoteTitle)
+                        setTimeout(() => {
+                          const input = titleRef.current
+                          if (input) {
+                            input.focus()
+                            input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
+                          }
+                        }, 0)
+                      }
+                    }}
+                  >
+                    <span>{tpl.icon}</span>
+                    <span>{tpl.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             <LazyRichDocEditor
               value={content}
               onChange={setContent}
@@ -846,7 +878,6 @@ export default function NotesPage() {
     if (count === 0) {
       del('note_folders', folder.id)
       if (folderFilter === folder.id) setFolderFilter('')
-      toast(`Папка «${folder.name}» удалена`)
       return
     }
     setDeletingFolder(folder)

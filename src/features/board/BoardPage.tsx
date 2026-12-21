@@ -15,6 +15,7 @@ import {
   resolveFallbackStageId,
   setStoredActiveStageId,
 } from '../../lib/tasks'
+import { GAMEDEV_TEMPLATES, findMatchingLabelId, type TemplateId } from '../../lib/templates'
 import { Avatar, EmptyState, PRIORITIES, useOpenTask } from '../../components/ui'
 import MilestoneModal from './MilestoneModal'
 import ProjectRoute from './ProjectRoute'
@@ -103,14 +104,27 @@ function Column({
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:' + col.id })
   const donePulse = useStore((s) => col.is_done && !!s.completedCols[col.id])
+  const labels = useStore((s) => s.labels)
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
+  const [tplId, setTplId] = useState<TemplateId | null>(null)
   const cancelRef = useRef(false)
   const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
 
   const submit = () => {
-    if (title.trim()) createTask(title, col.id, defaults)
+    if (title.trim()) {
+      const tpl = tplId ? GAMEDEV_TEMPLATES.find((x) => x.id === tplId) : undefined
+      const extra: Partial<Task> = { ...defaults }
+      if (tpl) {
+        extra.description = tpl.taskBody
+        if (tpl.suggestedPriority && !extra.priority) extra.priority = tpl.suggestedPriority
+        const matchedLabel = findMatchingLabelId(tpl, labels)
+        if (matchedLabel) extra.label_ids = [matchedLabel]
+      }
+      createTask(title, col.id, extra)
+    }
     setTitle('')
+    setTplId(null)
   }
 
   return (
@@ -153,22 +167,40 @@ function Column({
         )}
       </div>
       {adding ? (
-        <input
-          className="input add-input"
-          autoFocus
-          placeholder="Название задачи, Enter"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') submit()
-            if (e.key === 'Escape') { cancelRef.current = true; setTitle(''); setAdding(false) }
-          }}
-          onBlur={() => {
-            if (cancelRef.current) { cancelRef.current = false; return }
-            submit()
-            setAdding(false)
-          }}
-        />
+        <div className="add-task-box">
+          <input
+            className="input add-input"
+            autoFocus
+            placeholder="Название задачи, Enter"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') submit()
+              if (e.key === 'Escape') { cancelRef.current = true; setTitle(''); setTplId(null); setAdding(false) }
+            }}
+            onBlur={() => {
+              if (cancelRef.current) { cancelRef.current = false; return }
+              submit()
+              setAdding(false)
+            }}
+          />
+          <div className="col-tpl-row" title="Необязательный шаблон описания">
+            {GAMEDEV_TEMPLATES.map((tpl) => (
+              <button
+                key={tpl.id}
+                type="button"
+                className={'col-tpl-chip' + (tplId === tpl.id ? ' on' : '')}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  setTplId((cur) => (cur === tpl.id ? null : tpl.id))
+                }}
+              >
+                <span>{tpl.icon}</span>
+                <span>{tpl.shortLabel}</span>
+              </button>
+            ))}
+          </div>
+        </div>
       ) : (
         <button type="button" className="add-task" onClick={() => setAdding(true)}>
           <Plus size={15} />Добавить задачу

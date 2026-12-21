@@ -14,6 +14,7 @@ import { api } from '../../data'
 import { useStore } from '../../store'
 import { prio } from '../ui'
 import { createTask } from '../../lib/tasks'
+import { GAMEDEV_TEMPLATES } from '../../lib/templates'
 import {
   ALL_MEDIA_ACCEPT, AUDIO_ACCEPT, IMAGE_ACCEPT, VIDEO_ACCEPT,
   cleanMediaTitle, extractMediaFiles, resolveMediaFile,
@@ -33,6 +34,7 @@ export interface RichEditorHandle {
   scrollToPos(pos: number): void
   clear(): void
   openMediaPicker(accept?: string): void
+  setMarkdown(md: string): void
 }
 
 type PopupState =
@@ -267,7 +269,19 @@ export function RichDocEditor({
       run: (ed) => { ed.chain().focus().insertContent('[[').run() },
     },
     { id: 'hr', label: 'Разделитель', hint: 'Горизонтальная линия', keywords: 'линия разделитель hr', icon: <Minus size={14} />, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
-  ], [triggerMediaPicker])
+    ...GAMEDEV_TEMPLATES.map((tpl) => ({
+      id: 'tpl-' + tpl.id,
+      label: `Шаблон: ${tpl.label}`,
+      hint: 'Вставить готовую структуру',
+      keywords: `шаблон template ${tpl.label.toLowerCase()} ${tpl.labelKeywords.join(' ')}`,
+      icon: <span style={{ fontSize: 13, lineHeight: 1 }}>{tpl.icon}</span>,
+      run: (ed: Editor) => {
+        const md = variant === 'document' ? tpl.noteBody : tpl.taskBody
+        const doc = markdownToDoc(md)
+        if (doc.content) ed.chain().focus().insertContent(doc.content).run()
+      },
+    })),
+  ], [triggerMediaPicker, variant])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -478,6 +492,12 @@ export function RichDocEditor({
             editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false })
           },
           openMediaPicker: (accept?: string) => triggerMediaPicker(accept ?? ALL_MEDIA_ACCEPT),
+          setMarkdown: (md: string) => {
+            lastEmittedRef.current = md
+            editor.commands.setContent(markdownToDoc(md), { emitUpdate: false })
+            onHeadingsRef.current?.(extractHeadings(editor))
+            editor.commands.focus('end')
+          },
         }
       : null
   }, [editor, editorApiRef, triggerMediaPicker])

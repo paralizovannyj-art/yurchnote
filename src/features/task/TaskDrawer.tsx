@@ -9,6 +9,7 @@ import { LazyRichDocEditor, type RichEditorHandle } from '../../components/edito
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { effectiveTaskStageId } from '../../lib/tasks'
+import { GAMEDEV_TEMPLATES, findMatchingLabelId, type GamedevTemplate } from '../../lib/templates'
 import type { Priority, Subtask, Task } from '../../data/types'
 
 function SortableSubtask({
@@ -76,6 +77,7 @@ function Inner({
 
   const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const titleRef = useRef<HTMLInputElement>(null)
+  const descEditorRef = useRef<RichEditorHandle | null>(null)
   const commentEditorRef = useRef<RichEditorHandle | null>(null)
   const deletedRef = useRef(false)
   const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
@@ -222,6 +224,20 @@ function Inner({
 
   const toggleLabel = (id: string) =>
     set({ label_ids: task.label_ids.includes(id) ? task.label_ids.filter((x) => x !== id) : [...task.label_ids, id] })
+
+  const applyTaskTemplate = (tpl: GamedevTemplate) => {
+    setDesc(tpl.taskBody)
+    descEditorRef.current?.setMarkdown(tpl.taskBody)
+    const updates: Partial<Task> = { description: tpl.taskBody }
+    if (task.label_ids.length === 0) {
+      const matched = findMatchingLabelId(tpl, labels)
+      if (matched) updates.label_ids = [matched]
+    }
+    if (tpl.suggestedPriority && task.priority === 'medium' && !task.description.trim()) {
+      updates.priority = tpl.suggestedPriority
+    }
+    set(updates)
+  }
 
   const doneCols = new Set(columns.filter((c) => c.is_done).map((c) => c.id))
 
@@ -457,12 +473,29 @@ function Inner({
 
           <div className="field">
             <label>Описание</label>
+            {!desc.trim() && (
+              <div className="template-bar">
+                <span className="template-bar-label">Шаблон:</span>
+                {GAMEDEV_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="template-chip"
+                    onClick={() => applyTaskTemplate(tpl)}
+                  >
+                    <span>{tpl.icon}</span>
+                    <span>{tpl.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <LazyRichDocEditor
               value={desc}
               onChange={setDesc}
               onUploadingChange={setDescUploading}
               variant="field"
               placeholder="Опишите задачу… Введите «/» для блоков или вставьте фото, видео (.mp4, .webm) и звук (.mp3, .wav, .ogg)"
+              editorApiRef={descEditorRef}
             />
           </div>
 

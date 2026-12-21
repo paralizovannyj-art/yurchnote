@@ -101,26 +101,16 @@ export function DeleteFolderModal({
   otherFolders: NoteFolder[]
   onClose: () => void
 }) {
-  const { notes, patch, del, toast } = useStore()
+  const { deleteFolderMoveNotes, deleteFolderWithNotes } = useStore()
   const [targetId, setTargetId] = useState<string>('')
 
   const moveAndDelete = () => {
-    const dest = targetId || null
-    const destName = otherFolders.find((f) => f.id === dest)?.name ?? ''
-    notes
-      .filter((n) => n.folder_id === folder.id)
-      .forEach((n) => patch('notes', n.id, { folder_id: dest, folder: destName }))
-    del('note_folders', folder.id)
-    toast(dest ? `Заметки перенесены в «${destName}», папка удалена` : 'Заметки перенесены в «Без папки», папка удалена')
+    deleteFolderMoveNotes(folder.id, targetId || null)
     onClose()
   }
 
   const deleteWithNotes = () => {
-    notes
-      .filter((n) => n.folder_id === folder.id)
-      .forEach((n) => del('notes', n.id))
-    del('note_folders', folder.id)
-    toast(`Папка «${folder.name}» и её заметки удалены`)
+    deleteFolderWithNotes(folder.id)
     onClose()
   }
 

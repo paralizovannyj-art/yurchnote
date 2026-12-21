@@ -2,24 +2,108 @@ import { create } from 'zustand'
 import { api } from './data'
 import { mediaKindFromSrc } from './lib/media'
 import { uid } from './lib/positions'
-import { TABLES, type ChangeEvent, type Comment, type Notification, type NotificationType, type Profile, type Snapshot, type TableName, type Tables, type Task } from './data/types'
+import {
+  TABLES,
+  type ChangeEvent,
+  type Comment,
+  type Note,
+  type NoteFolder,
+  type Notification,
+  type NotificationType,
+  type Profile,
+  type Snapshot,
+  type Subtask,
+  type TableName,
+  type Tables,
+  type Task,
+} from './data/types'
 
-type Toast = { id: number; text: string }
+export type Toast = {
+  id: number
+  text: string
+  actionLabel?: string
+  onAction?: () => void
+}
+
+export type ToastOptions = {
+  actionLabel?: string
+  onAction?: () => void
+  duration?: number
+}
+
+export type TrashEntry =
+  | {
+      id: string
+      kind: 'task'
+      title: string
+      deletedAt: string
+      task: Task
+      subtasks: Subtask[]
+      comments: Comment[]
+      linkedFromTaskIds: string[]
+    }
+  | {
+      id: string
+      kind: 'note'
+      title: string
+      icon: string
+      deletedAt: string
+      note: Note
+    }
+  | {
+      id: string
+      kind: 'folder'
+      title: string
+      icon: string
+      deletedAt: string
+      folder: NoteFolder
+      reassignedNotes: { id: string; prevFolderId: string | null; prevFolderName: string }[]
+      deletedNotes: Note[]
+    }
+
+const TRASH_KEY = 'yurchnote-trash-v1'
+const MAX_TRASH = 20
+
+function loadTrash(): TrashEntry[] {
+  try {
+    const raw = localStorage.getItem(TRASH_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? (parsed as TrashEntry[]).slice(0, MAX_TRASH) : []
+  } catch {
+    return []
+  }
+}
+
+function saveTrash(items: TrashEntry[]) {
+  try {
+    localStorage.setItem(TRASH_KEY, JSON.stringify(items.slice(0, MAX_TRASH)))
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface State extends Snapshot {
   me: Profile | null
   ready: boolean
   loading: boolean
   toasts: Toast[]
+  trash: TrashEntry[]
   completedTasks: Record<string, number>
   completedCols: Record<string, number>
   init(): Promise<void>
   signIn(email: string, password: string): Promise<void>
   signOut(): Promise<void>
-  toast(text: string): void
+  toast(text: string, opts?: ToastOptions): void
+  dismissToast(id: number): void
   add<K extends TableName>(table: K, row: Tables[K]): void
   patch<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>): void
   del(table: TableName, id: string): void
+  deleteFolderMoveNotes(folderId: string, targetFolderId: string | null): void
+  deleteFolderWithNotes(folderId: string): void
+  restoreTrash(entryId: string): Promise<void>
+  removeTrash(entryId: string): void
+  clearTrash(): void
 }
 
 const empty = Object.fromEntries(TABLES.map((t) => [t, []])) as unknown as Snapshot
@@ -104,12 +188,29 @@ export const useStore = create<State>((set, get) => {
     api.insert('notifications', row).catch(() => {})
   }
 
+  const pushTrash = (entry: TrashEntry) => {
+    set((s) => {
+      const next = [entry, ...s.trash.filter((x) => x.id !== entry.id)].slice(0, MAX_TRASH)
+      saveTrash(next)
+      return { trash: next }
+    })
+  }
+
+  const dropTrash = (entryId: string) => {
+    set((s) => {
+      const next = s.trash.filter((x) => x.id !== entryId)
+      saveTrash(next)
+      return { trash: next }
+    })
+  }
+
   return {
     ...empty,
     me: null,
     ready: false,
     loading: true,
     toasts: [],
+    trash: loadTrash(),
     completedTasks: {},
     completedCols: {},
     async init() {
@@ -130,10 +231,14 @@ export const useStore = create<State>((set, get) => {
       await api.signOut()
       set({ ...empty, me: null, ready: false })
     },
-    toast(text) {
+    toast(text, opts) {
       const id = ++tid
-      set((s) => ({ toasts: [...s.toasts, { id, text }] }))
-      setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 4000)
+      const duration = opts?.duration ?? (opts?.onAction ? 7500 : 4000)
+      set((s) => ({ toasts: [...s.toasts, { id, text, actionLabel: opts?.actionLabel, onAction: opts?.onAction }] }))
+      setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), duration)
+    },
+    dismissToast(id) {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
     },
     add(table, row) {
       apply({ table, type: 'INSERT', row: row as never })
@@ -198,10 +303,66 @@ export const useStore = create<State>((set, get) => {
       const prevSubs = table === 'tasks' ? get().subtasks.filter((x) => x.task_id === id) : []
       const prevComments = table === 'tasks' ? get().comments.filter((x) => x.task_id === id) : []
       const prevNotifs = table === 'tasks' ? get().notifications.filter((n) => n.task_id === id) : []
+      const prevLinkedFromIds = table === 'tasks' ? get().tasks.filter((t) => t.id !== id && t.related_ids?.includes(id)).map((t) => t.id) : []
       const prevCheckpoints = table === 'milestones' ? get().checkpoints.filter((c) => c.milestone_id === id) : []
       const prevCpTaskIds = table === 'checkpoints' ? get().tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id) : []
       const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
-      const prevFolderNoteIds = table === 'note_folders' ? get().notes.filter((n) => n.folder_id === id).map((n) => n.id) : []
+      const prevFolderNotes = table === 'note_folders' ? get().notes.filter((n) => n.folder_id === id) : []
+      const prevFolderNoteIds = prevFolderNotes.map((n) => n.id)
+
+      let trashEntry: TrashEntry | null = null
+      const nowIso = new Date().toISOString()
+      if (prev && table === 'tasks') {
+        const t = prev as Task
+        trashEntry = {
+          id: uid(),
+          kind: 'task',
+          title: t.title || 'Без названия',
+          deletedAt: nowIso,
+          task: t,
+          subtasks: prevSubs,
+          comments: prevComments,
+          linkedFromTaskIds: prevLinkedFromIds,
+        }
+      } else if (prev && table === 'notes') {
+        const n = prev as Note
+        trashEntry = {
+          id: uid(),
+          kind: 'note',
+          title: n.title || 'Без названия',
+          icon: n.icon || '📄',
+          deletedAt: nowIso,
+          note: n,
+        }
+      } else if (prev && table === 'note_folders') {
+        const f = prev as NoteFolder
+        trashEntry = {
+          id: uid(),
+          kind: 'folder',
+          title: f.name,
+          icon: f.icon || '📁',
+          deletedAt: nowIso,
+          folder: f,
+          reassignedNotes: prevFolderNotes.map((n) => ({ id: n.id, prevFolderId: n.folder_id, prevFolderName: n.folder })),
+          deletedNotes: [],
+        }
+      }
+
+      if (trashEntry) {
+        pushTrash(trashEntry)
+        const entryId = trashEntry.id
+        const label =
+          trashEntry.kind === 'task'
+            ? `Задача «${trashEntry.title}» удалена`
+            : trashEntry.kind === 'note'
+              ? `Заметка «${trashEntry.title}» удалена`
+              : `Папка «${trashEntry.title}» удалена`
+        get().toast(label, {
+          actionLabel: 'Вернуть',
+          onAction: () => { void get().restoreTrash(entryId) },
+        })
+      }
+
       apply({ table, type: 'DELETE', row: { id } })
       if (table === 'tasks') {
         set((s) => ({
@@ -225,6 +386,7 @@ export const useStore = create<State>((set, get) => {
         }))
       }
       api.remove(table, id).catch((err) => {
+        if (trashEntry) dropTrash(trashEntry.id)
         if (prev) apply({ table, type: 'INSERT', row: prev as never })
         if (prevSubs.length || prevComments.length || prevNotifs.length) {
           set((s) => ({
@@ -250,6 +412,205 @@ export const useStore = create<State>((set, get) => {
         }
         get().toast('Не удалось удалить: ' + err.message)
       })
+    },
+    deleteFolderMoveNotes(folderId, targetFolderId) {
+      const s = get()
+      const folder = s.note_folders.find((f) => f.id === folderId)
+      if (!folder) return
+      const destFolder = targetFolderId ? s.note_folders.find((f) => f.id === targetFolderId) : undefined
+      const destName = destFolder?.name ?? ''
+      const folderNotes = s.notes.filter((n) => n.folder_id === folderId)
+
+      const entry: TrashEntry = {
+        id: uid(),
+        kind: 'folder',
+        title: folder.name,
+        icon: folder.icon || '📁',
+        deletedAt: new Date().toISOString(),
+        folder,
+        reassignedNotes: folderNotes.map((n) => ({ id: n.id, prevFolderId: n.folder_id, prevFolderName: n.folder })),
+        deletedNotes: [],
+      }
+      pushTrash(entry)
+
+      folderNotes.forEach((n) => get().patch('notes', n.id, { folder_id: destFolder?.id ?? null, folder: destName }))
+      apply({ table: 'note_folders', type: 'DELETE', row: { id: folderId } })
+      get().toast(
+        destFolder ? `Заметки перенесены в «${destName}», папка удалена` : `Папка «${folder.name}» удалена`,
+        {
+          actionLabel: 'Вернуть',
+          onAction: () => { void get().restoreTrash(entry.id) },
+        },
+      )
+      api.remove('note_folders', folderId).catch((err) => {
+        dropTrash(entry.id)
+        apply({ table: 'note_folders', type: 'INSERT', row: folder as never })
+        folderNotes.forEach((n) => get().patch('notes', n.id, { folder_id: folder.id, folder: folder.name }))
+        get().toast('Не удалось удалить папку: ' + err.message)
+      })
+    },
+    deleteFolderWithNotes(folderId) {
+      const s = get()
+      const folder = s.note_folders.find((f) => f.id === folderId)
+      if (!folder) return
+      const folderNotes = s.notes.filter((n) => n.folder_id === folderId)
+
+      const entry: TrashEntry = {
+        id: uid(),
+        kind: 'folder',
+        title: folder.name,
+        icon: folder.icon || '📁',
+        deletedAt: new Date().toISOString(),
+        folder,
+        reassignedNotes: [],
+        deletedNotes: folderNotes,
+      }
+      pushTrash(entry)
+
+      const noteIdSet = new Set(folderNotes.map((n) => n.id))
+      set((st) => ({
+        notes: st.notes.filter((n) => !noteIdSet.has(n.id)),
+        note_folders: st.note_folders.filter((f) => f.id !== folderId),
+      }))
+
+      get().toast(
+        folderNotes.length > 0
+          ? `Папка «${folder.name}» и заметки (${folderNotes.length}) удалены`
+          : `Папка «${folder.name}» удалена`,
+        {
+          actionLabel: 'Вернуть',
+          onAction: () => { void get().restoreTrash(entry.id) },
+        },
+      )
+
+      Promise.all(folderNotes.map((n) => api.remove('notes', n.id)))
+        .then(() => api.remove('note_folders', folderId))
+        .catch((err) => {
+          dropTrash(entry.id)
+          set((st) => ({
+            note_folders: st.note_folders.some((f) => f.id === folder.id) ? st.note_folders : [...st.note_folders, folder],
+            notes: [
+              ...st.notes,
+              ...folderNotes.filter((n) => !st.notes.some((x) => x.id === n.id)),
+            ],
+          }))
+          get().toast('Не удалось удалить папку: ' + err.message)
+        })
+    },
+    async restoreTrash(entryId) {
+      const entry = get().trash.find((x) => x.id === entryId)
+      if (!entry) return
+      dropTrash(entryId)
+
+      try {
+        if (entry.kind === 'task') {
+          const s = get()
+          const sortedCols = [...s.columns].sort(byPos)
+          const colId = s.columns.some((c) => c.id === entry.task.column_id)
+            ? entry.task.column_id
+            : sortedCols[0]?.id
+          if (!colId) throw new Error('Нет доступных колонок для восстановления задачи')
+          const sortedStages = [...s.milestones].sort(byPos)
+          const milestoneId =
+            entry.task.milestone_id && s.milestones.some((m) => m.id === entry.task.milestone_id)
+              ? entry.task.milestone_id
+              : (sortedStages.find((m) => m.status === 'active')?.id ?? sortedStages[0]?.id ?? null)
+          const checkpointId =
+            entry.task.checkpoint_id && s.checkpoints.some((c) => c.id === entry.task.checkpoint_id && c.milestone_id === milestoneId)
+              ? entry.task.checkpoint_id
+              : null
+          const profileIds = new Set(s.profiles.map((p) => p.id))
+          const existingTaskIds = new Set(s.tasks.map((t) => t.id))
+
+          const safeTask: Task = {
+            ...entry.task,
+            column_id: colId,
+            milestone_id: milestoneId,
+            checkpoint_id: checkpointId,
+            assignee_id: entry.task.assignee_id && profileIds.has(entry.task.assignee_id) ? entry.task.assignee_id : null,
+            created_by: entry.task.created_by && profileIds.has(entry.task.created_by) ? entry.task.created_by : (s.me?.id ?? null),
+            related_ids: (entry.task.related_ids ?? []).filter((rid) => existingTaskIds.has(rid)),
+          }
+
+          apply({ table: 'tasks', type: 'INSERT', row: safeTask as never })
+          await api.insert('tasks', safeTask)
+
+          if (entry.subtasks.length > 0) {
+            entry.subtasks.forEach((sub) => apply({ table: 'subtasks', type: 'INSERT', row: sub as never }))
+            await Promise.all(entry.subtasks.map((sub) => api.insert('subtasks', sub)))
+          }
+          if (entry.comments.length > 0) {
+            const safeComments = entry.comments.map((c) => ({
+              ...c,
+              author_id: c.author_id && profileIds.has(c.author_id) ? c.author_id : null,
+            }))
+            safeComments.forEach((c) => apply({ table: 'comments', type: 'INSERT', row: c as never }))
+            await Promise.all(safeComments.map((c) => api.insert('comments', c)))
+          }
+          for (const otherId of entry.linkedFromTaskIds) {
+            const other = get().tasks.find((t) => t.id === otherId)
+            if (other && !other.related_ids.includes(safeTask.id)) {
+              get().patch('tasks', other.id, { related_ids: [...other.related_ids, safeTask.id] })
+            }
+          }
+          get().toast(`Задача «${safeTask.title}» восстановлена`)
+          return
+        }
+
+        if (entry.kind === 'note') {
+          const s = get()
+          const folder = entry.note.folder_id ? s.note_folders.find((f) => f.id === entry.note.folder_id) : undefined
+          const profileIds = new Set(s.profiles.map((p) => p.id))
+          const safeNote: Note = {
+            ...entry.note,
+            folder_id: folder ? folder.id : null,
+            folder: folder ? folder.name : '',
+            updated_by: entry.note.updated_by && profileIds.has(entry.note.updated_by) ? entry.note.updated_by : (s.me?.id ?? null),
+          }
+          apply({ table: 'notes', type: 'INSERT', row: safeNote as never })
+          await api.insert('notes', safeNote)
+          get().toast(`Заметка «${safeNote.title}» восстановлена`)
+          return
+        }
+
+        if (entry.kind === 'folder') {
+          const s = get()
+          const profileIds = new Set(s.profiles.map((p) => p.id))
+          if (!s.note_folders.some((f) => f.id === entry.folder.id)) {
+            apply({ table: 'note_folders', type: 'INSERT', row: entry.folder as never })
+            await api.insert('note_folders', entry.folder)
+          }
+          if (entry.deletedNotes.length > 0) {
+            const safeNotes = entry.deletedNotes.map((n) => ({
+              ...n,
+              folder_id: entry.folder.id,
+              folder: entry.folder.name,
+              updated_by: n.updated_by && profileIds.has(n.updated_by) ? n.updated_by : (s.me?.id ?? null),
+            }))
+            safeNotes.forEach((n) => apply({ table: 'notes', type: 'INSERT', row: n as never }))
+            await Promise.all(safeNotes.map((n) => api.insert('notes', n)))
+          }
+          if (entry.reassignedNotes.length > 0) {
+            const liveNotes = get().notes
+            entry.reassignedNotes.forEach((rn) => {
+              if (liveNotes.some((n) => n.id === rn.id)) {
+                get().patch('notes', rn.id, { folder_id: entry.folder.id, folder: entry.folder.name })
+              }
+            })
+          }
+          get().toast(`Папка «${entry.folder.name}» восстановлена`)
+        }
+      } catch (err) {
+        pushTrash(entry)
+        get().toast('Не удалось восстановить: ' + (err as Error).message)
+      }
+    },
+    removeTrash(entryId) {
+      dropTrash(entryId)
+    },
+    clearTrash() {
+      set({ trash: [] })
+      saveTrash([])
     },
   }
 })

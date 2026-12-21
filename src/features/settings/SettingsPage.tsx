@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Check, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Plus, RotateCcw, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Swatches, PALETTE } from '../../components/ui'
+import { relTime } from '../../lib/dates'
 import {
   ATMOSPHERES,
   DEFAULT_GLASS_TRANSPARENCY,
@@ -15,7 +16,7 @@ import { uid } from '../../lib/positions'
 import type { Label } from '../../data/types'
 
 export default function SettingsPage() {
-  const { me, profiles, columns, labels, tasks, patch, add, del, toast } = useStore()
+  const { me, profiles, columns, labels, tasks, trash, patch, add, del, toast, restoreTrash, removeTrash, clearTrash } = useStore()
   const [theme, toggle] = useTheme()
   const [atmosphere, setAtmosphere] = useAtmosphere()
   const [transparency, setTransparency] = useGlassTransparency()
@@ -190,6 +191,49 @@ export default function SettingsPage() {
               <input className="input" placeholder="Новая метка" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && document.getElementById('add-label')?.click()} />
               <button type="button" id="add-label" className="btn" onClick={() => { if (newLabel.trim()) { add('labels', { id: uid(), name: newLabel.trim(), color: PALETTE[labels.length % PALETTE.length] }); setNewLabel('') } }}><Plus size={15} />Добавить</button>
             </div>
+          </div>
+
+          <div className="card-block">
+            <div className="trash-head">
+              <h2>Корзина {trash.length > 0 && <span className="muted" style={{ fontWeight: 500 }}>· {trash.length}</span>}</h2>
+              {trash.length > 0 && (
+                <button type="button" className="btn ghost sm" onClick={clearTrash}>Очистить</button>
+              )}
+            </div>
+            {trash.length === 0 ? (
+              <p className="muted" style={{ fontSize: 13 }}>
+                Удалённые задачи, заметки и папки появляются здесь, чтобы их можно было вернуть при случайном удалении.
+              </p>
+            ) : (
+              <div className="trash-list">
+                {trash.map((item) => {
+                  const kindLabel =
+                    item.kind === 'task'
+                      ? 'Задача'
+                      : item.kind === 'note'
+                        ? 'Заметка'
+                        : item.deletedNotes.length > 0
+                          ? `Папка · ${item.deletedNotes.length} зам.`
+                          : 'Папка'
+                  const icon = item.kind === 'task' ? '📋' : item.icon
+                  return (
+                    <div key={item.id} className="trash-row">
+                      <span className="trash-icon">{icon}</span>
+                      <div className="trash-meta">
+                        <span className="trash-title">{item.title}</span>
+                        <span className="trash-sub">{kindLabel} · удалено {relTime(item.deletedAt)}</span>
+                      </div>
+                      <button type="button" className="btn sm" onClick={() => { void restoreTrash(item.id) }}>
+                        <RotateCcw size={13} />Вернуть
+                      </button>
+                      <button type="button" className="icon-btn sm" onClick={() => removeTrash(item.id)} title="Убрать из корзины">
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
           </div>
         </div>
       </div>

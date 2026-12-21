@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
+import { RotateCcw } from 'lucide-react'
 export { MarkdownView, toggleMarkdownCheckbox } from './MarkdownView'
 import { useStore } from '../store'
 import type { Label, Priority, Profile } from '../data/types'
@@ -106,7 +107,29 @@ export function ConfirmDialog({ text, confirmLabel = 'Удалить', onConfirm
 
 export function Toasts() {
   const toasts = useStore((s) => s.toasts)
-  return <div className="toasts">{toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
+  const dismissToast = useStore((s) => s.dismissToast)
+  return (
+    <div className="toasts">
+      {toasts.map((t) => (
+        <div key={t.id} className="toast">
+          <span>{t.text}</span>
+          {t.actionLabel && t.onAction && (
+            <button
+              type="button"
+              className="toast-action"
+              onClick={() => {
+                dismissToast(t.id)
+                t.onAction?.()
+              }}
+            >
+              <RotateCcw size={13} />
+              <span>{t.actionLabel}</span>
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  )
 }
 
 export function Swatches({ value, onChange }: { value: string; onChange: (c: string) => void }) {
