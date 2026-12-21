@@ -5,7 +5,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, useEsc, useOpenTask } from '../../components/ui'
-import { RichDocEditor, type RichEditorHandle } from '../../components/editor/RichDocEditor'
+import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import type { Priority, Subtask, Task } from '../../data/types'
@@ -36,6 +36,7 @@ function SortableSubtask({
         key={sub.id + ':' + sub.title}
         className="t"
         defaultValue={sub.title}
+        onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
         onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== sub.title && onRename(e.target.value.trim())}
       />
       <button type="button" className="icon-btn" onClick={onDelete} title="Удалить подзадачу"><Trash2 size={14} /></button>
@@ -124,7 +125,11 @@ function Inner({
   }, [desc, descUploading, editing])
 
   useEffect(() => {
-    return () => flushEdits()
+    window.addEventListener('beforeunload', flushEdits)
+    return () => {
+      window.removeEventListener('beforeunload', flushEdits)
+      flushEdits()
+    }
   }, [flushEdits])
 
   useEffect(() => {
@@ -354,7 +359,7 @@ function Inner({
                 </div>
               )
             })}
-            <RichDocEditor
+            <LazyRichDocEditor
               value={comment}
               onChange={setComment}
               onUploadingChange={setCommentUploading}
@@ -440,7 +445,7 @@ function Inner({
 
           <div className="field">
             <label>Описание</label>
-            <RichDocEditor
+            <LazyRichDocEditor
               value={desc}
               onChange={setDesc}
               onUploadingChange={setDescUploading}

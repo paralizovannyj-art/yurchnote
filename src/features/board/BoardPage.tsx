@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
   useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
@@ -136,6 +136,15 @@ export default function BoardPage() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const cols = useMemo(() => [...columns].sort(byPos), [columns])
   const stages = useMemo(() => [...milestones].sort(byPos), [milestones])
+
+  useEffect(() => {
+    if (selectedStageId && !milestones.some((m) => m.id === selectedStageId)) {
+      setSelectedStageId(null)
+      setSelectedCpId(null)
+    } else if (selectedCpId && !checkpoints.some((c) => c.id === selectedCpId)) {
+      setSelectedCpId(null)
+    }
+  }, [milestones, checkpoints, selectedStageId, selectedCpId])
 
   const isDraggingStage = !!dragId && dragId.startsWith('stage:')
   const isDraggingTask = !!dragId && !isDraggingStage

@@ -42,6 +42,29 @@ export const useStore = create<State>((set, get) => {
       if (e.table === 'profiles' && s.me?.id === e.row.id && e.type !== 'DELETE') {
         patchState.me = { ...s.me, ...(e.row as Partial<Profile>) }
       }
+      if (e.type === 'DELETE') {
+        const id = e.row.id
+        if (e.table === 'tasks') {
+          patchState.subtasks = s.subtasks.filter((x) => x.task_id !== id)
+          patchState.comments = s.comments.filter((x) => x.task_id !== id)
+          patchState.notifications = s.notifications.filter((n) => n.task_id !== id)
+          patchState.tasks = (next as Task[]).map((t) =>
+            t.related_ids?.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t,
+          )
+        } else if (e.table === 'milestones') {
+          const removedCpIds = new Set(s.checkpoints.filter((c) => c.milestone_id === id).map((c) => c.id))
+          patchState.checkpoints = s.checkpoints.filter((c) => c.milestone_id !== id)
+          patchState.tasks = s.tasks.map((t) =>
+            t.milestone_id === id || (t.checkpoint_id && removedCpIds.has(t.checkpoint_id))
+              ? { ...t, milestone_id: t.milestone_id === id ? null : t.milestone_id, checkpoint_id: null }
+              : t,
+          )
+        } else if (e.table === 'checkpoints') {
+          patchState.tasks = s.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t))
+        } else if (e.table === 'note_folders') {
+          patchState.notes = s.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n))
+        }
+      }
       return patchState
     })
 

@@ -13,7 +13,7 @@ import {
 } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { ConfirmDialog, EmptyState, useEsc } from '../../components/ui'
-import { RichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/RichDocEditor'
+import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
@@ -401,7 +401,11 @@ function Editor({
   }, [title, content, uploading, icon])
 
   useEffect(() => {
-    return () => flush()
+    window.addEventListener('beforeunload', flush)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      flush()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id])
 
@@ -562,7 +566,7 @@ function Editor({
               )}
             </div>
 
-            <RichDocEditor
+            <LazyRichDocEditor
               value={content}
               onChange={setContent}
               onUploadingChange={setUploading}
@@ -618,6 +622,12 @@ export default function NotesPage() {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const folders = useMemo(() => [...note_folders].sort(byPos), [note_folders])
   const folderIdSet = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
+
+  useEffect(() => {
+    if (folderFilter && folderFilter !== '__none__' && !folderIdSet.has(folderFilter)) {
+      setFolderFilter('')
+    }
+  }, [folderFilter, folderIdSet])
 
   const isDraggingNote = !!dragId && dragId.startsWith('note:')
   const dragNote = isDraggingNote ? notes.find((n) => n.id === dragId.slice(5)) : undefined

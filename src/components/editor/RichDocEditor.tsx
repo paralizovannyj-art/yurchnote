@@ -272,6 +272,7 @@ export function RichDocEditor({
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
         link: { openOnClick: !editable, autolink: true },
+        underline: false,
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -433,7 +434,7 @@ export function RichDocEditor({
   }, [editor, editable])
 
   useEffect(() => {
-    if (!editor || uploadingCountRef.current > 0) return
+    if (!editor || uploadingCountRef.current > 0 || editor.isFocused) return
     if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value
       editor.commands.setContent(markdownToDoc(value), { emitUpdate: false })

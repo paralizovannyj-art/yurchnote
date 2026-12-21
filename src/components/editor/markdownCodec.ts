@@ -16,17 +16,20 @@ function makeImageNode(rawAlt: string, src: string): JSONContent {
   }
 }
 
-function parseInline(text: string): JSONContent[] {
+type MarkSpec = { type: string; attrs?: Record<string, unknown> }
+
+function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONContent[] {
   const out: JSONContent[] = []
   let i = 0
 
-  const pushText = (t: string, marks?: { type: string; attrs?: Record<string, unknown> }[]) => {
+  const pushText = (t: string, extra?: MarkSpec[]) => {
     if (!t) return
-    if (marks && marks.length > 0) out.push({ type: 'text', text: t, marks })
+    const marks = extra ? [...activeMarks, ...extra] : activeMarks
+    if (marks.length > 0) out.push({ type: 'text', text: t, marks })
     else out.push({ type: 'text', text: t })
   }
 
-  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g
+  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g
   let match: RegExpExecArray | null
   while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > i) pushText(text.slice(i, match.index))
@@ -35,17 +38,31 @@ function parseInline(text: string): JSONContent[] {
     } else if (match[3] !== undefined) {
       pushText(match[3], [{ type: 'code' }])
     } else if (match[4] !== undefined) {
-      pushText(match[4], [{ type: 'bold' }])
+      out.push(...parseInlineSegment(match[4], [...activeMarks, { type: 'bold' }, { type: 'italic' }]))
     } else if (match[5] !== undefined) {
-      pushText(match[5], [{ type: 'strike' }])
+      out.push(...parseInlineSegment(match[5], [...activeMarks, { type: 'bold' }]))
     } else if (match[6] !== undefined) {
-      pushText(match[6], [{ type: 'italic' }])
-    } else if (match[7] !== undefined && match[8] !== undefined) {
-      pushText(match[7], [{ type: 'link', attrs: { href: match[8] } }])
+      out.push(...parseInlineSegment(match[6], [...activeMarks, { type: 'strike' }]))
+    } else if (match[7] !== undefined) {
+      out.push(...parseInlineSegment(match[7], [...activeMarks, { type: 'italic' }]))
+    } else if (match[8] !== undefined) {
+      out.push(...parseInlineSegment(match[8], [...activeMarks, { type: 'italic' }]))
+    } else if (match[9] !== undefined && match[10] !== undefined) {
+      out.push(...parseInlineSegment(match[9], [...activeMarks, { type: 'link', attrs: { href: match[10] } }]))
     }
     i = match.index + match[0].length
   }
   if (i < text.length) pushText(text.slice(i))
+  return out
+}
+
+function parseInline(text: string): JSONContent[] {
+  const lines = text.split('\n')
+  const out: JSONContent[] = []
+  lines.forEach((line, idx) => {
+    if (idx > 0) out.push({ type: 'hardBreak' })
+    out.push(...parseInlineSegment(line))
+  })
   return out
 }
 

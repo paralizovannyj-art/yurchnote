@@ -93,6 +93,7 @@ export default function MilestoneModal({ milestone, onClose }: { milestone: Mile
                 key={cp.id + ':' + cp.title}
                 className="input"
                 defaultValue={cp.title}
+                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                 onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== cp.title && patch('checkpoints', cp.id, { title: e.target.value.trim() })}
               />
               <button type="button" className="icon-btn sm" onClick={() => del('checkpoints', cp.id)} title="Удалить"><Trash2 size={14} /></button>

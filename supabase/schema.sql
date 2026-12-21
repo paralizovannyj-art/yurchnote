@@ -232,4 +232,5 @@ create index if not exists notifications_user_unread_idx on public.notifications
 create index if not exists notifications_task_id_idx on public.notifications (task_id);
 create index if not exists notifications_actor_id_idx on public.notifications (actor_id);
 
+alter table public.notifications replica identity full;
 alter publication supabase_realtime add table public.notifications;

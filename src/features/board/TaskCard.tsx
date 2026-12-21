@@ -1,7 +1,7 @@
 import type { PointerEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { CheckCircle2, Diamond } from 'lucide-react'
+import { CheckCircle2, CheckSquare, Diamond, MessageSquare } from 'lucide-react'
 import { useStore } from '../../store'
 import { Avatar, LabelChip, prio } from '../../components/ui'
 import { openTaskContextMenu, useActiveContextTaskId } from '../../components/TaskContextMenu'
@@ -20,7 +20,7 @@ export default function TaskCard({
   highlighted?: boolean
   dimmed?: boolean
 }) {
-  const { profiles, labels, columns, milestones, checkpoints } = useStore()
+  const { profiles, labels, columns, milestones, checkpoints, subtasks, comments } = useStore()
   const justDone = useStore((s) => !overlay && !!s.completedTasks[task.id])
   const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
@@ -37,6 +37,9 @@ export default function TaskCard({
   const finished = columns.find((c) => c.id === task.column_id)?.is_done
   const stage = milestones.find((m) => m.id === task.milestone_id)
   const cp = checkpoints.find((c) => c.id === task.checkpoint_id)
+  const subs = subtasks.filter((s) => s.task_id === task.id)
+  const doneSubs = subs.filter((s) => s.done).length
+  const commentCount = comments.filter((c) => c.task_id === task.id).length
   const p = prio(task.priority)
 
   return (
@@ -90,6 +93,18 @@ export default function TaskCard({
           <span className="dot" style={{ background: p.color }} />
           <span>{p.label}</span>
         </span>
+        {subs.length > 0 && (
+          <span className="meta-item" title={`Подзадачи: ${doneSubs} из ${subs.length}`}>
+            <CheckSquare size={12} />
+            <span>{doneSubs}/{subs.length}</span>
+          </span>
+        )}
+        {commentCount > 0 && (
+          <span className="meta-item" title={`Комментарии: ${commentCount}`}>
+            <MessageSquare size={12} />
+            <span>{commentCount}</span>
+          </span>
+        )}
         <span style={{ marginLeft: 'auto' }}><Avatar user={user} size={20} /></span>
       </div>
     </div>
