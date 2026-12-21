@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom'
-import { CheckSquare, Kanban, List, NotebookText, Settings, Sun, Moon, LogOut } from 'lucide-react'
+import { CheckSquare, Kanban, NotebookText, Settings, Sun, Moon, LogOut } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../data'
 import { Avatar } from './ui'
@@ -7,7 +7,6 @@ import { useTheme } from '../lib/theme'
 
 const links = [
   { to: '/', label: 'Доска', icon: Kanban, end: true },
-  { to: '/list', label: 'Список', icon: List },
   { to: '/notes', label: 'Заметки', icon: NotebookText },
 ]
 

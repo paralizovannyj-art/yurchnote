@@ -27,15 +27,6 @@ export function Avatar({ user, size = 22 }: { user?: Profile | null; size?: numb
   )
 }
 
-export function PriorityBadge({ value }: { value: Priority }) {
-  const p = prio(value)
-  return (
-    <span className="meta-item" style={{ color: 'var(--text)' }}>
-      <span className="dot" style={{ background: p.color }} />{p.label}
-    </span>
-  )
-}
-
 export function LabelChip({ label }: { label: Label }) {
   return (
     <span className="chip" style={{ background: label.color + '26', color: label.color }}>{label.name}</span>
