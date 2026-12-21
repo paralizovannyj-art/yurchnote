@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
 import { Plus, Trash2, X } from 'lucide-react'
-import { formatDistanceToNow } from 'date-fns'
-import { ru } from 'date-fns/locale'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, PRIORITIES, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, useOpenTask } from '../../components/ui'
 import { uid } from '../../lib/positions'
+import { relTime } from '../../lib/dates'
 import type { Priority, Task } from '../../data/types'
 
 function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
@@ -16,14 +14,52 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
   const [newSub, setNewSub] = useState('')
   const [comment, setComment] = useState('')
   const [confirm, setConfirm] = useState(false)
-  const first = useRef(true)
+
+  const titleRef = useRef<HTMLInputElement>(null)
+  const descRef = useRef<HTMLTextAreaElement>(null)
+  const deletedRef = useRef(false)
+  const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
+  latestRef.current = { title, desc, taskTitle: task.title, taskDesc: task.description }
 
   useEffect(() => {
-    if (first.current) { first.current = false; return }
-    const h = setTimeout(() => { if (desc !== task.description) patch('tasks', task.id, { description: desc }) }, 500)
+    if (task.title === 'Новая задача' && titleRef.current) {
+      titleRef.current.focus()
+      titleRef.current.select()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    if (document.activeElement !== titleRef.current) setTitle(task.title)
+  }, [task.title])
+
+  useEffect(() => {
+    if (document.activeElement !== descRef.current) setDesc(task.description)
+  }, [task.description])
+
+  useEffect(() => {
+    if (desc === task.description) return
+    const h = setTimeout(() => {
+      if (!deletedRef.current && latestRef.current.desc !== latestRef.current.taskDesc) {
+        patch('tasks', task.id, { description: latestRef.current.desc })
+      }
+    }, 500)
     return () => clearTimeout(h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desc])
+
+  useEffect(() => {
+    return () => {
+      if (deletedRef.current) return
+      const cur = latestRef.current
+      const updates: Partial<Task> = {}
+      const trimmed = cur.title.trim()
+      if (trimmed && trimmed !== cur.taskTitle) updates.title = trimmed
+      if (cur.desc !== cur.taskDesc) updates.description = cur.desc
+      if (Object.keys(updates).length > 0) patch('tasks', task.id, updates)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [task.id])
 
   const set = (p: Partial<Task>) => patch('tasks', task.id, p)
   const commitTitle = () => { const t = title.trim(); if (t && t !== task.title) set({ title: t }); else setTitle(task.title) }
@@ -48,7 +84,7 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
   return (
     <Drawer onClose={onClose}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-        <input className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={commitTitle} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+        <input ref={titleRef} className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={commitTitle} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
         <button className="icon-btn" onClick={onClose} title="Закрыть"><X size={18} /></button>
       </div>
 
@@ -93,8 +129,8 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
           <div className="seg"><button className={!preview ? 'on' : ''} onClick={() => setPreview(false)}>Правка</button><button className={preview ? 'on' : ''} onClick={() => setPreview(true)}>Просмотр</button></div>
         </div>
         {preview
-          ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <ReactMarkdown>{desc}</ReactMarkdown> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
-          : <textarea className="input" rows={6} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
+          ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <MarkdownView>{desc}</MarkdownView> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
+          : <textarea ref={descRef} className="input" rows={6} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
       </div>
 
       <div className="field">
@@ -103,13 +139,13 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
         {subs.map((s) => (
           <div key={s.id} className={'sub' + (s.done ? ' done' : '')}>
             <input type="checkbox" checked={s.done} onChange={() => patch('subtasks', s.id, { done: !s.done })} />
-            <input className="t" defaultValue={s.title} onBlur={(e) => e.target.value.trim() && e.target.value !== s.title && patch('subtasks', s.id, { title: e.target.value.trim() })} />
-            <button className="icon-btn" onClick={() => del('subtasks', s.id)}><Trash2 size={14} /></button>
+            <input key={s.id + ':' + s.title} className="t" defaultValue={s.title} onBlur={(e) => e.target.value.trim() && e.target.value !== s.title && patch('subtasks', s.id, { title: e.target.value.trim() })} />
+            <button className="icon-btn" onClick={() => del('subtasks', s.id)} title="Удалить подзадачу"><Trash2 size={14} /></button>
           </div>
         ))}
         <div style={{ display: 'flex', gap: 6 }}>
           <input className="input" placeholder="Новая подзадача, Enter" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
-          <button className="icon-btn" onClick={addSub}><Plus size={16} /></button>
+          <button className="icon-btn" onClick={addSub} title="Добавить подзадачу"><Plus size={16} /></button>
         </div>
       </div>
 
@@ -121,7 +157,7 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
             <div key={c.id} className="comment">
               <Avatar user={a} />
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 12 }}><b>{a?.name ?? 'Удалённый пользователь'}</b> <span className="muted">{formatDistanceToNow(new Date(c.created_at), { addSuffix: true, locale: ru })}</span></div>
+                <div style={{ fontSize: 12 }}><b>{a?.name ?? 'Удалённый пользователь'}</b> <span className="muted">{relTime(c.created_at)}</span></div>
                 <div className="bubble">{c.body}</div>
               </div>
               {c.author_id === me?.id && <button className="icon-btn" onClick={() => del('comments', c.id)} title="Удалить"><Trash2 size={14} /></button>}
@@ -135,7 +171,7 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
       <div style={{ marginTop: 'auto', paddingTop: 12 }}>
         <button className="btn danger ghost" onClick={() => setConfirm(true)}><Trash2 size={15} />Удалить задачу</button>
       </div>
-      {confirm && <ConfirmDialog text={`Задача «${task.title}» будет удалена вместе с подзадачами и комментариями.`} onConfirm={() => { del('tasks', task.id); onClose() }} onClose={() => setConfirm(false)} />}
+      {confirm && <ConfirmDialog text={`Задача «${task.title}» будет удалена вместе с подзадачами и комментариями.`} onConfirm={() => { deletedRef.current = true; del('tasks', task.id); onClose() }} onClose={() => setConfirm(false)} />}
     </Drawer>
   )
 }

@@ -30,15 +30,24 @@ export const useStore = create<State>((set, get) => {
       if (e.type === 'DELETE') next = arr.filter((r) => r.id !== e.row.id)
       else if (arr.some((r) => r.id === e.row.id)) next = arr.map((r) => (r.id === e.row.id ? { ...r, ...e.row } : r))
       else next = [...arr, e.row]
-      return { [e.table]: next } as Partial<State>
+      const patchState: Partial<State> = { [e.table]: next } as Partial<State>
+      if (e.table === 'profiles' && s.me?.id === e.row.id && e.type !== 'DELETE') {
+        patchState.me = { ...s.me, ...(e.row as Partial<Profile>) }
+      }
+      return patchState
     })
+
+  const resetSession = () => {
+    unsub?.(); unsub = null
+    set({ ...empty, me: null, ready: false, loading: false })
+  }
 
   const start = async (me: Profile) => {
     set({ loading: true })
     const snap = await api.loadAll()
     set({ ...snap, me, ready: true, loading: false })
     unsub?.()
-    unsub = api.subscribe(apply)
+    unsub = api.subscribe(apply, resetSession)
   }
 
   return {
@@ -88,19 +97,34 @@ export const useStore = create<State>((set, get) => {
     },
     del(table, id) {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
+      const prevSubs = table === 'tasks' ? get().subtasks.filter((x) => x.task_id === id) : []
+      const prevComments = table === 'tasks' ? get().comments.filter((x) => x.task_id === id) : []
+      const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
       apply({ table, type: 'DELETE', row: { id } })
       if (table === 'tasks') {
         set((s) => ({
           subtasks: s.subtasks.filter((x) => x.task_id !== id),
           comments: s.comments.filter((x) => x.task_id !== id),
         }))
+      } else if (table === 'milestones' && prevMilestoneTaskIds.length) {
+        set((s) => ({
+          tasks: s.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null } : t)),
+        }))
       }
       api.remove(table, id).catch((err) => {
         if (prev) apply({ table, type: 'INSERT', row: prev as never })
+        if (prevSubs.length || prevComments.length) {
+          set((s) => ({ subtasks: [...s.subtasks, ...prevSubs], comments: [...s.comments, ...prevComments] }))
+        }
+        if (prevMilestoneTaskIds.length) {
+          const ids = new Set(prevMilestoneTaskIds)
+          set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, milestone_id: id } : t)) }))
+        }
         get().toast('Не удалось удалить: ' + err.message)
       })
     },
   }
 })
 
-export const byPos = <T extends { position: number }>(a: T, b: T) => a.position - b.position
+export const byPos = <T extends { position: number; id?: string }>(a: T, b: T) =>
+  a.position - b.position || (a.id ?? '').localeCompare(b.id ?? '')

@@ -1,4 +1,5 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
+import ReactMarkdown from 'react-markdown'
 import { useSearchParams } from 'react-router-dom'
 import { useStore } from '../store'
 import type { Label, Priority, Profile } from '../data/types'
@@ -53,12 +54,42 @@ export function EmptyState({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>
 }
 
+const escStack: (() => void)[] = []
+let escBound = false
+function handleGlobalEsc(e: KeyboardEvent) {
+  if (e.key === 'Escape' && escStack.length > 0) {
+    e.stopPropagation()
+    escStack[escStack.length - 1]()
+  }
+}
+
 function useEsc(onClose: () => void) {
+  const ref = useRef(onClose)
+  ref.current = onClose
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
-  }, [onClose])
+    const fn = () => ref.current()
+    escStack.push(fn)
+    if (!escBound) {
+      window.addEventListener('keydown', handleGlobalEsc)
+      escBound = true
+    }
+    return () => {
+      const i = escStack.lastIndexOf(fn)
+      if (i >= 0) escStack.splice(i, 1)
+    }
+  }, [])
+}
+
+export function MarkdownView({ children }: { children: string }) {
+  return (
+    <ReactMarkdown
+      components={{
+        a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+      }}
+    >
+      {children}
+    </ReactMarkdown>
+  )
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

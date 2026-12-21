@@ -22,7 +22,7 @@ export default function ListPage() {
 
   const rows = useMemo(() => {
     let r = tasks.filter((t) =>
-      (!q || t.title.toLowerCase().includes(q.toLowerCase())) &&
+      (!q || (t.title + ' ' + t.description).toLowerCase().includes(q.toLowerCase())) &&
       (!f.assignee || (f.assignee === 'none' ? !t.assignee_id : t.assignee_id === f.assignee)) &&
       (!f.priority || t.priority === f.priority) &&
       (!f.label || t.label_ids.includes(f.label)) &&

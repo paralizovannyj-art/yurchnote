@@ -18,6 +18,18 @@ export function createSupabaseApi(url: string, key: string): Api {
     return fallback
   }
 
+  function formatAuthError(err: { code?: string; message?: string } | null): string {
+    if (!err) return 'Неверная почта или пароль'
+    const code = err.code ?? ''
+    const msg = (err.message ?? '').toLowerCase()
+    if (code === 'invalid_credentials' || msg.includes('invalid login credentials')) return 'Неверная почта или пароль'
+    if (code === 'email_not_confirmed' || msg.includes('email not confirmed')) return 'Почта не подтверждена (включите Auto Confirm User в Supabase)'
+    if (code === 'email_provider_disabled' || msg.includes('email logins are disabled')) return 'Вход по почте отключён в настройках Supabase'
+    if (code === 'over_request_rate_limit' || code === 'too_many_requests' || msg.includes('rate limit')) return 'Слишком много попыток входа. Подождите минуту'
+    if (msg.includes('failed to fetch') || msg.includes('network')) return 'Нет соединения с сервером'
+    return 'Ошибка входа: ' + (err.message || code || 'неизвестная ошибка')
+  }
+
   return {
     mode: 'supabase',
     async getSession() {
@@ -27,7 +39,7 @@ export function createSupabaseApi(url: string, key: string): Api {
     },
     async signIn(email, password) {
       const { data, error } = await sb.auth.signInWithPassword({ email, password })
-      if (error || !data.user) throw new Error('Неверная почта или пароль')
+      if (error || !data.user) throw new Error(formatAuthError(error))
       return ensureProfile(data.user)
     },
     async signOut() {
@@ -55,7 +67,7 @@ export function createSupabaseApi(url: string, key: string): Api {
       const { error } = await sb.from(table).delete().eq('id', id)
       if (error) throw new Error(error.message)
     },
-    subscribe(cb) {
+    subscribe(cb, onSignOut) {
       const ch = sb.channel('planner')
       for (const table of TABLES) {
         ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
@@ -65,7 +77,17 @@ export function createSupabaseApi(url: string, key: string): Api {
         })
       }
       ch.subscribe()
-      return () => { sb.removeChannel(ch) }
+      const { data: authSub } = sb.auth.onAuthStateChange((event, session) => {
+        if (event === 'TOKEN_REFRESHED' && session?.access_token) {
+          sb.realtime.setAuth(session.access_token)
+        } else if (event === 'SIGNED_OUT') {
+          onSignOut?.()
+        }
+      })
+      return () => {
+        authSub.subscription.unsubscribe()
+        sb.removeChannel(ch)
+      }
     },
   }
 }

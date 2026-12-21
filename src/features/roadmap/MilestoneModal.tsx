@@ -12,10 +12,11 @@ export default function MilestoneModal({ milestone, onClose }: { milestone: Mile
   const [end, setEnd] = useState(milestone?.end_date ?? '')
   const [color, setColor] = useState(milestone?.color ?? PALETTE[milestones.length % PALETTE.length])
   const [confirm, setConfirm] = useState(false)
+  const half = (!!start) !== (!!end)
   const bad = !!start && !!end && end < start
 
   const save = () => {
-    if (!title.trim() || bad) return
+    if (!title.trim() || bad || half) return
     const data = { title: title.trim(), description, start_date: start || null, end_date: end || null, color }
     if (milestone) patch('milestones', milestone.id, data)
     else add('milestones', { id: uid(), ...data, position: milestones.length ? Math.max(...milestones.map((m) => m.position)) + 1 : 1, created_at: new Date().toISOString() })
@@ -31,13 +32,14 @@ export default function MilestoneModal({ milestone, onClose }: { milestone: Mile
         <div className="field"><label>Конец</label><input type="date" className="input" value={end} onChange={(e) => setEnd(e.target.value)} /></div>
       </div>
       {bad && <div className="error">Конец не может быть раньше начала</div>}
+      {half && <div className="error">Укажите обе даты или оставьте обе пустыми</div>}
       <div className="field"><label>Цвет</label><Swatches value={color} onChange={setColor} /></div>
       <div className="row-actions">
         {milestone && <button className="btn danger" style={{ marginRight: 'auto' }} onClick={() => setConfirm(true)}>Удалить</button>}
         <button className="btn" onClick={onClose}>Отмена</button>
-        <button className="btn primary" onClick={save} disabled={!title.trim() || bad}>Сохранить</button>
+        <button className="btn primary" onClick={save} disabled={!title.trim() || bad || half}>Сохранить</button>
       </div>
-      {confirm && milestone && <ConfirmDialog text="Этап будет удалён, задачи останутся без этапа." onConfirm={() => { useStore.getState().tasks.filter((t) => t.milestone_id === milestone.id).forEach((t) => patch('tasks', t.id, { milestone_id: null })); del('milestones', milestone.id); onClose() }} onClose={() => setConfirm(false)} />}
+      {confirm && milestone && <ConfirmDialog text="Этап будет удалён, задачи останутся без этапа." onConfirm={() => { del('milestones', milestone.id); onClose() }} onClose={() => setConfirm(false)} />}
     </Modal>
   )
 }

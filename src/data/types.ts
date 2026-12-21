@@ -52,5 +52,5 @@ export interface Api {
   insert<K extends TableName>(table: K, row: Tables[K]): Promise<void>
   update<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>): Promise<void>
   remove(table: TableName, id: string): Promise<void>
-  subscribe(cb: (e: ChangeEvent) => void): () => void
+  subscribe(cb: (e: ChangeEvent) => void, onSignOut?: () => void): () => void
 }

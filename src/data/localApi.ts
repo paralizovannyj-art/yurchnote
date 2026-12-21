@@ -116,6 +116,8 @@ export function createLocalApi(): Api {
       if (table === 'tasks') {
         db.subtasks = db.subtasks.filter((s) => s.task_id !== id)
         db.comments = db.comments.filter((c) => c.task_id !== id)
+      } else if (table === 'milestones') {
+        db.tasks = db.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null } : t))
       }
       save(db)
     },

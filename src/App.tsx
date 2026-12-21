@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Route, Routes, Navigate, useNavigate } from 'react-router-dom'
+import { Route, Routes, Navigate } from 'react-router-dom'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
@@ -15,7 +15,6 @@ import { createTask } from './lib/tasks'
 export default function App() {
   const { me, ready, loading, init } = useStore()
   const { open } = useOpenTask()
-  const navigate = useNavigate()
 
   useEffect(() => { init() }, [init])
 
@@ -25,18 +24,19 @@ export default function App() {
       const el = e.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (e.key.toLowerCase() === 'n') {
+      if (document.querySelector('.overlay')) return
+      if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {
         e.preventDefault()
         const t = createTask('Новая задача')
         if (t) open(t.id)
-      } else if (e.key === '/') {
+      } else if (e.key === '/' || e.code === 'Slash') {
         const s = document.querySelector<HTMLInputElement>('[data-search]')
         if (s) { e.preventDefault(); s.focus() }
       }
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [me, open, navigate])
+  }, [me, open])
 
   if (loading) return <><Backdrop /><div className="login muted">Загрузка…</div></>
   if (!me || !ready) return <><Backdrop /><LoginPage /><Toasts /></>
