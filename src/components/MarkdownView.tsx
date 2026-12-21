@@ -163,13 +163,18 @@ export function MarkdownView({
               </span>
             )
           }
+          const rawAlt = alt ?? ''
+          const widthMatch = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
+          const cleanAlt = widthMatch ? widthMatch[1] : rawAlt
+          const widthPx = widthMatch ? Number(widthMatch[2]) : null
           return (
             <img
               className="md-img"
               src={src}
-              alt={alt ?? ''}
+              alt={cleanAlt}
+              style={widthPx ? { width: `${widthPx}px`, maxWidth: '100%' } : undefined}
               loading="lazy"
-              onClick={(e) => { e.preventDefault(); e.stopPropagation(); openLightbox(src, alt) }}
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); openLightbox(src, cleanAlt) }}
             />
           )
         },

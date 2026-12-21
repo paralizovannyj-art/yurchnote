@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Check, CheckCircle2, Circle, Diamond, GripVertical, ImagePlus, Link2, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, useEsc, useOpenTask } from '../../components/ui'
+import { RichDocEditor, type RichEditorHandle } from '../../components/editor/RichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
-import { useMediaEditor } from '../../lib/imageUpload'
 import type { Priority, Subtask, Task } from '../../data/types'
 
 function SortableSubtask({
@@ -63,7 +63,10 @@ function Inner({
 }) {
   const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = useStore()
   const [title, setTitle] = useState(task.title)
-  const [descPreview, setDescPreview] = useState(false)
+  const [desc, setDesc] = useState(task.description)
+  const [descUploading, setDescUploading] = useState(false)
+  const [comment, setComment] = useState('')
+  const [commentUploading, setCommentUploading] = useState(false)
   const [newSub, setNewSub] = useState('')
   const [linking, setLinking] = useState(false)
   const [linkQuery, setLinkQuery] = useState('')
@@ -71,13 +74,10 @@ function Inner({
 
   const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const titleRef = useRef<HTMLInputElement>(null)
-  const descRef = useRef<HTMLTextAreaElement>(null)
-  const commentRef = useRef<HTMLTextAreaElement>(null)
-  const descMedia = useMediaEditor(task.description, descRef, () => setDescPreview(false))
-  const commentMedia = useMediaEditor('', commentRef)
+  const commentEditorRef = useRef<RichEditorHandle | null>(null)
   const deletedRef = useRef(false)
-  const latestRef = useRef({ title, desc: descMedia.serialized, taskTitle: task.title, taskDesc: task.description })
-  latestRef.current = { title, desc: descMedia.serialized, taskTitle: task.title, taskDesc: task.description }
+  const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
+  latestRef.current = { title, desc, taskTitle: task.title, taskDesc: task.description }
 
   useEffect(() => {
     if (!me) return
@@ -98,6 +98,10 @@ function Inner({
     if (document.activeElement !== titleRef.current) setTitle(task.title)
   }, [task.title])
 
+  useEffect(() => {
+    setDesc(task.description)
+  }, [task.description])
+
   const flushEdits = useCallback(() => {
     if (deletedRef.current) return
     const cur = latestRef.current
@@ -109,7 +113,7 @@ function Inner({
   }, [patch, task.id])
 
   useEffect(() => {
-    if (!editing || descMedia.uploading || descMedia.serialized === task.description) return
+    if (!editing || descUploading || desc === task.description) return
     const h = setTimeout(() => {
       if (!deletedRef.current && latestRef.current.desc !== latestRef.current.taskDesc) {
         patch('tasks', task.id, { description: latestRef.current.desc })
@@ -117,7 +121,7 @@ function Inner({
     }, 500)
     return () => clearTimeout(h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [descMedia.serialized, descMedia.uploading, editing])
+  }, [desc, descUploading, editing])
 
   useEffect(() => {
     return () => flushEdits()
@@ -127,7 +131,7 @@ function Inner({
     if (editing) return
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key.toLowerCase() === 'e' || e.code === 'KeyE') {
         e.preventDefault()
@@ -142,7 +146,6 @@ function Inner({
     flushEdits()
     setLinking(false)
     setLinkQuery('')
-    setDescPreview(false)
     onSetEditing(false)
   }, [flushEdits, onSetEditing])
 
@@ -203,10 +206,11 @@ function Inner({
   }
 
   const addComment = () => {
-    const body = commentMedia.serialized.trim()
-    if (!body || commentMedia.uploading) return
+    const body = comment.trim()
+    if (!body || commentUploading) return
     add('comments', { id: uid(), task_id: task.id, author_id: me?.id ?? null, body, created_at: new Date().toISOString() })
-    commentMedia.reset()
+    setComment('')
+    commentEditorRef.current?.clear()
   }
 
   const toggleLabel = (id: string) =>
@@ -350,28 +354,20 @@ function Inner({
                 </div>
               )
             })}
-            <div className="media-editor-box compact" onDragOver={commentMedia.onDragOver} onDrop={commentMedia.onDrop}>
-              <textarea
-                ref={commentRef}
-                className="media-textarea"
-                rows={2}
-                placeholder="Написать комментарий… (Ctrl+V — скрин, Ctrl+Enter — отправить)"
-                value={commentMedia.text}
-                onChange={(e) => commentMedia.setText(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !commentMedia.uploading && addComment()}
-                onPaste={commentMedia.onPaste}
-              />
-              {commentMedia.renderGallery(true)}
-            </div>
+            <RichDocEditor
+              value={comment}
+              onChange={setComment}
+              onUploadingChange={setCommentUploading}
+              onSubmitShortcut={addComment}
+              variant="comment"
+              placeholder="Написать комментарий… Вставляйте фото прямо в текст (Ctrl+V), Ctrl+Enter — отправить"
+              editorApiRef={commentEditorRef}
+            />
             <div className="row-actions" style={{ alignItems: 'center' }}>
-              <button type="button" className="tool-btn" style={{ marginRight: 'auto' }} onClick={commentMedia.openFilePicker} disabled={commentMedia.uploading} title="Прикрепить скрин или GIF">
-                <ImagePlus size={13} />{commentMedia.uploading ? 'Загрузка…' : 'Скрин / GIF'}
-              </button>
-              <button type="button" className="btn primary sm" onClick={addComment} disabled={!commentMedia.serialized.trim() || commentMedia.uploading}>
-                {commentMedia.uploading ? 'Загрузка…' : 'Отправить'}
+              <button type="button" className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUploading}>
+                {commentUploading ? 'Загрузка…' : 'Отправить'}
               </button>
             </div>
-            {commentMedia.fileInput}
           </div>
         </div>
       ) : (
@@ -381,8 +377,8 @@ function Inner({
               <Pencil size={12} />Редактирование
             </span>
             <div className="task-view-actions">
-              <button type="button" className="btn primary sm" onClick={finishEditing} disabled={descMedia.uploading}>
-                <Check size={14} />{descMedia.uploading ? 'Загрузка…' : 'Готово'}
+              <button type="button" className="btn primary sm" onClick={finishEditing} disabled={descUploading}>
+                <Check size={14} />{descUploading ? 'Загрузка…' : 'Готово'}
               </button>
               <button type="button" className="icon-btn" onClick={onClose} title="Закрыть"><X size={18} /></button>
             </div>
@@ -443,39 +439,14 @@ function Inner({
           </div>
 
           <div className="field">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-              <label>Описание</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <button type="button" className="tool-btn" onClick={descMedia.openFilePicker} disabled={descMedia.uploading} title="Прикрепить скрин или GIF (Ctrl+V)">
-                  <ImagePlus size={12} />{descMedia.uploading ? 'Загрузка…' : 'Скрин'}
-                </button>
-                <div className="seg">
-                  <button type="button" className={!descPreview ? 'on' : ''} onClick={() => setDescPreview(false)}>Правка</button>
-                  <button type="button" className={descPreview ? 'on' : ''} onClick={() => setDescPreview(true)}>Просмотр</button>
-                </div>
-              </div>
-            </div>
-            {descPreview ? (
-              <div className="task-view-desc md">
-                {descMedia.serialized.trim()
-                  ? <MarkdownView onToggleCheckbox={(line) => { const next = toggleMarkdownCheckbox(descMedia.serialized, line); descMedia.replaceFromMarkdown(next); patch('tasks', task.id, { description: next }) }}>{descMedia.serialized}</MarkdownView>
-                  : <span className="muted">Описания нет.</span>}
-              </div>
-            ) : (
-              <div className="media-editor-box" onDragOver={descMedia.onDragOver} onDrop={descMedia.onDrop}>
-                <textarea
-                  ref={descRef}
-                  className="media-textarea"
-                  rows={5}
-                  placeholder="Поддерживается Markdown и вставка скринов по Ctrl+V"
-                  value={descMedia.text}
-                  onChange={(e) => descMedia.setText(e.target.value)}
-                  onPaste={descMedia.onPaste}
-                />
-                {descMedia.renderGallery()}
-              </div>
-            )}
-            {descMedia.fileInput}
+            <label>Описание</label>
+            <RichDocEditor
+              value={desc}
+              onChange={setDesc}
+              onUploadingChange={setDescUploading}
+              variant="field"
+              placeholder="Опишите задачу… Введите «/» для блоков или Ctrl+V, чтобы вставить фото прямо в текст"
+            />
           </div>
 
           <div className="field">
@@ -553,8 +524,8 @@ function Inner({
             <button type="button" className="btn danger ghost" style={{ marginRight: 'auto' }} onClick={() => setConfirm(true)}>
               <Trash2 size={15} />Удалить задачу
             </button>
-            <button type="button" className="btn primary" onClick={finishEditing} disabled={descMedia.uploading}>
-              <Check size={15} />{descMedia.uploading ? 'Загрузка…' : 'Готово'}
+            <button type="button" className="btn primary" onClick={finishEditing} disabled={descUploading}>
+              <Check size={15} />{descUploading ? 'Загрузка…' : 'Готово'}
             </button>
           </div>
         </div>

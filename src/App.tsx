@@ -23,7 +23,7 @@ export default function App() {
     if (!me) return
     const h = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
-      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (document.querySelector('.overlay, .ctx-menu, .notif-popover')) return
       if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {

@@ -1,0 +1,289 @@
+import type { JSONContent } from '@tiptap/react'
+
+const IMG_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+)\)/g
+
+function parseImageAlt(rawAlt: string): { alt: string; width: number | null } {
+  const m = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
+  if (!m) return { alt: rawAlt, width: null }
+  return { alt: m[1], width: Number(m[2]) }
+}
+
+function makeImageNode(rawAlt: string, src: string): JSONContent {
+  const { alt, width } = parseImageAlt(rawAlt)
+  return {
+    type: 'docImage',
+    attrs: { src, alt, width, uploading: false, uploadId: null },
+  }
+}
+
+function parseInline(text: string): JSONContent[] {
+  const out: JSONContent[] = []
+  let i = 0
+
+  const pushText = (t: string, marks?: { type: string; attrs?: Record<string, unknown> }[]) => {
+    if (!t) return
+    if (marks && marks.length > 0) out.push({ type: 'text', text: t, marks })
+    else out.push({ type: 'text', text: t })
+  }
+
+  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g
+  let match: RegExpExecArray | null
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > i) pushText(text.slice(i, match.index))
+    if (match[2] !== undefined) {
+      out.push({ type: 'taskRef', attrs: { title: match[2].trim() } })
+    } else if (match[3] !== undefined) {
+      pushText(match[3], [{ type: 'code' }])
+    } else if (match[4] !== undefined) {
+      pushText(match[4], [{ type: 'bold' }])
+    } else if (match[5] !== undefined) {
+      pushText(match[5], [{ type: 'strike' }])
+    } else if (match[6] !== undefined) {
+      pushText(match[6], [{ type: 'italic' }])
+    } else if (match[7] !== undefined && match[8] !== undefined) {
+      pushText(match[7], [{ type: 'link', attrs: { href: match[8] } }])
+    }
+    i = match.index + match[0].length
+  }
+  if (i < text.length) pushText(text.slice(i))
+  return out
+}
+
+function makeParagraph(text: string): JSONContent {
+  const content = parseInline(text)
+  return content.length > 0 ? { type: 'paragraph', content } : { type: 'paragraph' }
+}
+
+function pushParagraphWithImages(blocks: JSONContent[], rawText: string) {
+  IMG_TOKEN_RE.lastIndex = 0
+  let last = 0
+  let m: RegExpExecArray | null
+  let foundImg = false
+  while ((m = IMG_TOKEN_RE.exec(rawText)) !== null) {
+    foundImg = true
+    const before = rawText.slice(last, m.index).trim()
+    if (before) blocks.push(makeParagraph(before))
+    blocks.push(makeImageNode(m[1], m[2]))
+    last = m.index + m[0].length
+  }
+  if (!foundImg) {
+    blocks.push(makeParagraph(rawText))
+  } else {
+    const tail = rawText.slice(last).trim()
+    if (tail) blocks.push(makeParagraph(tail))
+  }
+}
+
+export function markdownToDoc(md: string): JSONContent {
+  if (!md || !md.trim()) {
+    return { type: 'doc', content: [{ type: 'paragraph' }] }
+  }
+
+  const lines = md.replace(/\r\n/g, '\n').split('\n')
+  const blocks: JSONContent[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+
+    // Empty line
+    if (!line.trim()) {
+      i++
+      continue
+    }
+
+    // Fenced code block
+    const fence = line.match(/^\s*```(\w*)\s*$/)
+    if (fence) {
+      const lang = fence[1] || null
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+        codeLines.push(lines[i])
+        i++
+      }
+      if (i < lines.length) i++
+      blocks.push({
+        type: 'codeBlock',
+        attrs: lang ? { language: lang } : {},
+        content: codeLines.length ? [{ type: 'text', text: codeLines.join('\n') }] : [],
+      })
+      continue
+    }
+
+    // Horizontal rule
+    if (/^\s*(?:---|\*\*\*|___)\s*$/.test(line)) {
+      blocks.push({ type: 'horizontalRule' })
+      i++
+      continue
+    }
+
+    // Heading 1..3
+    const h = line.match(/^(#{1,3})\s+(.*)$/)
+    if (h) {
+      const level = h[1].length as 1 | 2 | 3
+      const content = parseInline(h[2].trim())
+      blocks.push({ type: 'heading', attrs: { level }, content })
+      i++
+      continue
+    }
+
+    // Blockquote
+    if (/^\s*>\s?/.test(line)) {
+      const quoteLines: string[] = []
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^\s*>\s?/, ''))
+        i++
+      }
+      const qBlocks: JSONContent[] = []
+      quoteLines.forEach((ql) => {
+        if (ql.trim()) qBlocks.push(makeParagraph(ql))
+      })
+      blocks.push({ type: 'blockquote', content: qBlocks.length ? qBlocks : [{ type: 'paragraph' }] })
+      continue
+    }
+
+    // Task list (- [ ] or - [x])
+    if (/^\s*[-*+]\s+\[[ xX]\]\s*/.test(line)) {
+      const items: JSONContent[] = []
+      while (i < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s*/.test(lines[i])) {
+        const m = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s*(.*)$/)!
+        const checked = m[1].toLowerCase() === 'x'
+        items.push({
+          type: 'taskItem',
+          attrs: { checked },
+          content: [makeParagraph(m[2])],
+        })
+        i++
+      }
+      blocks.push({ type: 'taskList', content: items })
+      continue
+    }
+
+    // Bullet list
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: JSONContent[] = []
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]/.test(lines[i])) {
+        const body = lines[i].replace(/^\s*[-*+]\s+/, '')
+        items.push({ type: 'listItem', content: [makeParagraph(body)] })
+        i++
+      }
+      blocks.push({ type: 'bulletList', content: items })
+      continue
+    }
+
+    // Ordered list
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: JSONContent[] = []
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const body = lines[i].replace(/^\s*\d+\.\s+/, '')
+        items.push({ type: 'listItem', content: [makeParagraph(body)] })
+        i++
+      }
+      blocks.push({ type: 'orderedList', content: items })
+      continue
+    }
+
+    // Paragraph (may contain inline images)
+    const paraLines: string[] = [line]
+    i++
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^\s*```/.test(lines[i]) &&
+      !/^\s*(?:---|\*\*\*|___)\s*$/.test(lines[i]) &&
+      !/^#{1,3}\s+/.test(lines[i]) &&
+      !/^\s*>\s?/.test(lines[i]) &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i])
+    ) {
+      paraLines.push(lines[i])
+      i++
+    }
+    pushParagraphWithImages(blocks, paraLines.join('\n'))
+  }
+
+  return { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }
+}
+
+function serializeInline(nodes?: JSONContent[]): string {
+  if (!nodes) return ''
+  return nodes
+    .map((node) => {
+      if (node.type === 'hardBreak') return '\n'
+      if (node.type === 'taskRef') {
+        const title = String(node.attrs?.title ?? '').trim()
+        return title ? `[[${title}]]` : ''
+      }
+      if (node.type === 'text') {
+        let out = node.text ?? ''
+        const marks = node.marks ?? []
+        for (const m of marks) {
+          if (m.type === 'code') out = `\`${out}\``
+          else if (m.type === 'bold') out = `**${out}**`
+          else if (m.type === 'italic') out = `*${out}*`
+          else if (m.type === 'strike') out = `~~${out}~~`
+          else if (m.type === 'link' && m.attrs?.href) out = `[${out}](${m.attrs.href})`
+        }
+        return out
+      }
+      return ''
+    })
+    .join('')
+}
+
+function serializeBlock(node: JSONContent): string {
+  switch (node.type) {
+    case 'paragraph':
+      return serializeInline(node.content)
+    case 'heading': {
+      const level = Number(node.attrs?.level ?? 1)
+      return `${'#'.repeat(Math.min(3, Math.max(1, level)))} ${serializeInline(node.content)}`
+    }
+    case 'docImage': {
+      if (node.attrs?.uploading) return ''
+      const src = String(node.attrs?.src ?? '')
+      if (!src || src.startsWith('blob:')) return ''
+      const alt = String(node.attrs?.alt ?? 'скриншот').replace(/[[\]()]/g, '')
+      const w = node.attrs?.width ? Math.round(Number(node.attrs.width)) : null
+      const altWithW = w && w > 0 ? `${alt}|w=${w}` : alt
+      return `![${altWithW}](${src})`
+    }
+    case 'bulletList':
+      return (node.content ?? [])
+        .map((li) => `- ${(li.content ?? []).map(serializeBlock).join('\n  ')}`)
+        .join('\n')
+    case 'orderedList':
+      return (node.content ?? [])
+        .map((li, idx) => `${idx + 1}. ${(li.content ?? []).map(serializeBlock).join('\n   ')}`)
+        .join('\n')
+    case 'taskList':
+      return (node.content ?? [])
+        .map((ti) => {
+          const mark = ti.attrs?.checked ? 'x' : ' '
+          const body = (ti.content ?? []).map(serializeBlock).join('\n  ')
+          return `- [${mark}] ${body}`
+        })
+        .join('\n')
+    case 'blockquote':
+      return (node.content ?? [])
+        .map((child) => serializeBlock(child).split('\n').map((l) => `> ${l}`).join('\n'))
+        .join('\n>\n')
+    case 'codeBlock': {
+      const lang = node.attrs?.language ? String(node.attrs.language) : ''
+      const code = (node.content ?? []).map((n) => n.text ?? '').join('')
+      return `\`\`\`${lang}\n${code}\n\`\`\``
+    }
+    case 'horizontalRule':
+      return '---'
+    default:
+      return ''
+  }
+}
+
+export function docToMarkdown(doc: JSONContent): string {
+  const blocks = (doc.content ?? []).map(serializeBlock)
+  // Trim trailing empty paragraphs created by TrailingNode
+  while (blocks.length > 0 && blocks[blocks.length - 1] === '') blocks.pop()
+  return blocks.filter((b, i) => b !== '' || (i > 0 && blocks[i - 1] !== '')).join('\n\n').trim()
+}

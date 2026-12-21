@@ -7,38 +7,23 @@ import {
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
-  ArrowDown, ArrowUp, Bold, Check, CheckSquare, ChevronDown, ChevronRight, Copy,
-  FolderPlus, GripVertical, Heading2, ImagePlus, Link2, MoreHorizontal,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy,
+  FolderPlus, GripVertical, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal,
   PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plus, Search, Trash2,
 } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { ConfirmDialog, EmptyState, MarkdownView, prio, toggleMarkdownCheckbox, useEsc } from '../../components/ui'
+import { ConfirmDialog, EmptyState, useEsc } from '../../components/ui'
+import { RichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/RichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
-import { createTask } from '../../lib/tasks'
-import { useMediaEditor } from '../../lib/imageUpload'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
 
-type ViewMode = 'edit' | 'split' | 'preview'
+const NOTE_EMOJIS = ['🎮', '📜', '🎨', '⚙️', '🎵', '🗺️', '👾', '⚔️', '🧩', '💡', '🧪', '🏆', '📄']
+
 type SidebarCtx =
   | { kind: 'folder'; folderId: string; x: number; y: number }
   | { kind: 'note'; noteId: string; x: number; y: number }
-
-function getInitialMode(): ViewMode {
-  const saved = localStorage.getItem('notes-view-mode')
-  if (saved === 'edit' || saved === 'split' || saved === 'preview') return saved
-  return typeof window !== 'undefined' && window.innerWidth >= 1100 ? 'split' : 'edit'
-}
-
-function detectWikiTrigger(text: string, cursor: number): { start: number; query: string } | null {
-  const before = text.slice(0, cursor)
-  const lastOpen = before.lastIndexOf('[[')
-  if (lastOpen < 0) return null
-  const afterOpen = before.slice(lastOpen + 2)
-  if (afterOpen.includes(']]') || afterOpen.includes('\n')) return null
-  return { start: lastOpen, query: afterOpen }
-}
 
 function DraggableNoteItem({
   note,
@@ -359,31 +344,38 @@ function Editor({
   onToggleList: () => void
   onCreateFolderForNote: (noteId: string) => void
 }) {
-  const { patch, del, profiles, tasks, me } = useStore()
+  const { patch, del, profiles, me } = useStore()
   const [title, setTitle] = useState(note.title)
+  const [content, setContent] = useState(note.content)
   const [icon, setIcon] = useState(note.icon)
-  const [mode, setMode] = useState<ViewMode>(getInitialMode)
-  const [wiki, setWiki] = useState<{ start: number; end: number; query: string } | null>(null)
-  const [wikiIdx, setWikiIdx] = useState(0)
+  const [uploading, setUploading] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [wide, setWide] = useState(() => localStorage.getItem('notes-wide') === '1')
+  const [showToc, setShowToc] = useState(true)
+  const [headings, setHeadings] = useState<DocHeading[]>([])
+  const [iconPicker, setIconPicker] = useState(false)
   const [confirm, setConfirm] = useState(false)
 
-  const iconRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
-  const contentRef = useRef<HTMLTextAreaElement>(null)
-  const bodyMedia = useMediaEditor(note.content, contentRef)
+  const editorApiRef = useRef<RichEditorHandle | null>(null)
   const deletedRef = useRef(false)
-  const latestRef = useRef({ title, content: bodyMedia.serialized, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null })
-  latestRef.current = { title, content: bodyMedia.serialized, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null }
+  const latestRef = useRef({ title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null })
+  latestRef.current = { title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null }
 
   useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
-  useEffect(() => { if (document.activeElement !== iconRef.current) setIcon(note.icon) }, [note.icon])
+  useEffect(() => { setContent(note.content) }, [note.content])
+  useEffect(() => { setIcon(note.icon) }, [note.icon])
 
-  const changeMode = (m: ViewMode) => {
-    setMode(m)
-    localStorage.setItem('notes-view-mode', m)
-  }
+  useEffect(() => {
+    if (!iconPicker) return
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement).closest('.gdd-icon-wrap')) setIconPicker(false)
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [iconPicker])
 
-  const dirty = title !== note.title || bodyMedia.serialized !== note.content || icon !== note.icon
+  const dirty = title !== note.title || content !== note.content || icon !== note.icon
 
   const flush = () => {
     if (deletedRef.current) return
@@ -402,283 +394,204 @@ function Editor({
   }
 
   useEffect(() => {
-    if (!dirty || bodyMedia.uploading) return
+    if (!dirty || uploading) return
     const h = setTimeout(flush, 600)
     return () => clearTimeout(h)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [title, bodyMedia.serialized, bodyMedia.uploading, icon])
+  }, [title, content, uploading, icon])
 
   useEffect(() => {
     return () => flush()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note.id])
 
-  const updateWiki = (text: string, cursor: number) => {
-    const hit = detectWikiTrigger(text, cursor)
-    if (hit) {
-      setWiki({ start: hit.start, end: cursor, query: hit.query })
-      setWikiIdx(0)
-    } else {
-      setWiki(null)
-    }
-  }
-
-  const wikiMatches = useMemo(() => {
-    if (!wiki) return []
-    const q = wiki.query.trim().toLowerCase()
-    return tasks
-      .filter((t) => !q || t.title.toLowerCase().includes(q))
-      .slice(0, 7)
-  }, [wiki, tasks])
-
-  const insertWikiTask = (taskTitle: string) => {
-    if (!wiki) return
-    const before = bodyMedia.text.slice(0, wiki.start)
-    const after = bodyMedia.text.slice(wiki.end)
-    const suffix = after.startsWith(']]') ? after.slice(2) : after
-    const inserted = `[[${taskTitle}]]`
-    const next = before + inserted + suffix
-    const nextCursor = before.length + inserted.length
-    bodyMedia.setText(next)
-    setWiki(null)
-    requestAnimationFrame(() => {
-      if (contentRef.current) {
-        contentRef.current.focus()
-        contentRef.current.setSelectionRange(nextCursor, nextCursor)
-      }
-    })
-  }
-
-  const createAndInsertTask = () => {
-    if (!wiki || !wiki.query.trim()) return
-    const t = createTask(wiki.query.trim())
-    insertWikiTask(t ? t.title : wiki.query.trim())
-  }
-
-  const insertSnippet = (beforeText: string, afterText = '', triggerWiki = false) => {
-    const el = contentRef.current
-    if (!el) {
-      bodyMedia.setText((c) => c + beforeText + afterText)
-      return
-    }
-    const start = el.selectionStart
-    const end = el.selectionEnd
-    const selected = bodyMedia.text.slice(start, end)
-    const next = bodyMedia.text.slice(0, start) + beforeText + selected + afterText + bodyMedia.text.slice(end)
-    const caret = start + beforeText.length + selected.length
-    bodyMedia.setText(next)
-    requestAnimationFrame(() => {
-      el.focus()
-      el.setSelectionRange(caret, caret)
-      if (triggerWiki) updateWiki(next, caret)
-    })
-  }
-
-  const onEditorKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (wiki) {
-      const hasCreate = wiki.query.trim().length > 0 && !wikiMatches.some((t) => t.title.toLowerCase() === wiki.query.trim().toLowerCase())
-      const total = wikiMatches.length + (hasCreate ? 1 : 0)
-      if (e.key === 'ArrowDown' && total > 0) {
-        e.preventDefault()
-        setWikiIdx((i) => (i + 1) % total)
-        return
-      }
-      if (e.key === 'ArrowUp' && total > 0) {
-        e.preventDefault()
-        setWikiIdx((i) => (i - 1 + total) % total)
-        return
-      }
-      if (e.key === 'Enter' && total > 0) {
-        e.preventDefault()
-        if (wikiIdx < wikiMatches.length) insertWikiTask(wikiMatches[wikiIdx].title)
-        else createAndInsertTask()
-        return
-      }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        setWiki(null)
-        return
-      }
-    }
-
-    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      const el = e.currentTarget
-      const pos = el.selectionStart
-      if (pos !== el.selectionEnd) return
-      const lineStart = bodyMedia.text.lastIndexOf('\n', pos - 1) + 1
-      const currentLine = bodyMedia.text.slice(lineStart, pos)
-      const emptyCb = currentLine.match(/^(\s*[-*+]\s+)\[[ xX]\]\s*$/)
-      if (emptyCb) {
-        e.preventDefault()
-        const next = bodyMedia.text.slice(0, lineStart) + bodyMedia.text.slice(pos)
-        bodyMedia.setText(next)
-        requestAnimationFrame(() => el.setSelectionRange(lineStart, lineStart))
-        return
-      }
-      const cbLine = currentLine.match(/^(\s*[-*+]\s+)\[[ xX]\]\s+.+/)
-      if (cbLine) {
-        e.preventDefault()
-        const ins = `\n${cbLine[1]}[ ] `
-        const next = bodyMedia.text.slice(0, pos) + ins + bodyMedia.text.slice(pos)
-        const nextPos = pos + ins.length
-        bodyMedia.setText(next)
-        requestAnimationFrame(() => el.setSelectionRange(nextPos, nextPos))
-      }
-    }
-  }
-
-  const handleToggleCheckbox = (lineIndex: number) => {
-    const next = toggleMarkdownCheckbox(bodyMedia.serialized, lineIndex)
-    if (next === bodyMedia.serialized) return
-    bodyMedia.replaceFromMarkdown(next)
-    patch('notes', note.id, {
-      content: next,
-      updated_at: new Date().toISOString(),
-      updated_by: me?.id ?? null,
+  const toggleWide = () => {
+    setWide((w) => {
+      const next = !w
+      localStorage.setItem('notes-wide', next ? '1' : '0')
+      return next
     })
   }
 
   const who = profiles.find((p) => p.id === note.updated_by)
   const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
-  const showEditor = mode === 'edit' || mode === 'split'
-  const showPreview = mode === 'preview' || mode === 'split'
 
   return (
-    <div className="note-editor">
-      <div className="note-head">
-        <button
-          type="button"
-          className="icon-btn sm"
-          onClick={onToggleList}
-          title={listHidden ? 'Показать список заметок' : 'Скрыть список заметок'}
-        >
-          {listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-        </button>
-        <input ref={iconRef} className="icon-input" value={icon} maxLength={4} onChange={(e) => setIcon(e.target.value)} />
-        <input ref={titleRef} className="title-input" placeholder="Без названия" value={title} onChange={(e) => setTitle(e.target.value)} />
+    <div className="note-editor gdd-shell">
+      <div className="gdd-topbar">
+        <div className="gdd-topbar-left">
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={onToggleList}
+            title={listHidden ? 'Показать папки и заметки' : 'Скрыть боковую панель'}
+          >
+            {listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
 
-        <select
-          className="select inline note-folder-sel"
-          value={validFolderId}
-          onChange={(e) => {
-            if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
-            const nextId = e.target.value || null
-            const nextFolder = folders.find((f) => f.id === nextId)
-            patch('notes', note.id, {
-              folder_id: nextId,
-              folder: nextFolder?.name ?? '',
-              updated_at: new Date().toISOString(),
-              updated_by: me?.id ?? null,
-            })
-          }}
-          title="Папка заметки"
-        >
-          <option value="">📄 Без папки</option>
-          {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
-          <option value="__new__">+ Новая папка…</option>
-        </select>
+          <select
+            className="select inline note-folder-sel"
+            value={validFolderId}
+            disabled={locked}
+            onChange={(e) => {
+              if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
+              const nextId = e.target.value || null
+              const nextFolder = folders.find((f) => f.id === nextId)
+              patch('notes', note.id, {
+                folder_id: nextId,
+                folder: nextFolder?.name ?? '',
+                updated_at: new Date().toISOString(),
+                updated_by: me?.id ?? null,
+              })
+            }}
+            title="Папка документа"
+          >
+            <option value="">📄 Без папки</option>
+            {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
+            <option value="__new__">+ Новая папка…</option>
+          </select>
 
-        <div className="seg">
-          <button type="button" className={mode === 'edit' ? 'on' : ''} onClick={() => changeMode('edit')}>Правка</button>
-          <button type="button" className={'split-btn' + (mode === 'split' ? ' on' : '')} onClick={() => changeMode('split')}>Рядом</button>
-          <button type="button" className={mode === 'preview' ? 'on' : ''} onClick={() => changeMode('preview')}>Просмотр</button>
+          <span className="gdd-status muted">
+            {uploading
+              ? 'Загрузка фото…'
+              : `Сохранено · ${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`}
+          </span>
         </div>
 
-        <button type="button" className="icon-btn" onClick={() => patch('notes', note.id, { pinned: !note.pinned })} title={note.pinned ? 'Открепить' : 'Закрепить'}>
-          {note.pinned ? <PinOff size={16} /> : <Pin size={16} />}
-        </button>
-        <button type="button" className="icon-btn" onClick={() => setConfirm(true)} title="Удалить">
-          <Trash2 size={16} />
-        </button>
-      </div>
-
-      <div className="note-subbar">
-        <span className="muted" style={{ fontSize: 12 }}>
-          Изменено {who ? who.name + ', ' : ''}{relTime(note.updated_at)}
-        </span>
-        {showEditor && (
-          <div className="note-toolbar">
-            <button type="button" className="tool-btn" onClick={bodyMedia.openFilePicker} disabled={bodyMedia.uploading} title="Прикрепить картинку или GIF (также Ctrl+V)">
-              <ImagePlus size={13} />{bodyMedia.uploading ? 'Загрузка…' : 'Картинка'}
-            </button>
-            <button type="button" className="tool-btn" onClick={() => insertSnippet('\n- [ ] ')} title="Вставить чек-бокс (- [ ])">
-              <CheckSquare size={13} />Чек-бокс
-            </button>
-            <button type="button" className="tool-btn" onClick={() => insertSnippet('[[', '', true)} title="Вставить ссылку на задачу ([[)">
-              <Link2 size={13} />[[Задача]]
-            </button>
-            <button type="button" className="tool-btn" onClick={() => insertSnippet('\n## ')} title="Заголовок">
-              <Heading2 size={13} />
-            </button>
-            <button type="button" className="tool-btn" onClick={() => insertSnippet('**', '**')} title="Жирный">
-              <Bold size={13} />
-            </button>
-          </div>
-        )}
-      </div>
-
-      {wiki && showEditor && (
-        <div className="wiki-suggest">
-          <div className="wiki-head">
-            <span>Ссылка на задачу</span>
-            <span className="muted">↑↓ выбрать · Enter вставить · Esc закрыть</span>
-          </div>
-          {wikiMatches.map((t, i) => (
-            <button
-              key={t.id}
-              type="button"
-              className={'wiki-opt' + (i === wikiIdx ? ' on' : '')}
-              onMouseDown={(e) => { e.preventDefault(); insertWikiTask(t.title) }}
-            >
-              <span className="dot" style={{ background: prio(t.priority).color }} />
-              <span>{t.title}</span>
-            </button>
-          ))}
-          {wiki.query.trim() && !wikiMatches.some((t) => t.title.toLowerCase() === wiki.query.trim().toLowerCase()) && (
+        <div className="gdd-topbar-right">
+          {headings.length >= 2 && (
             <button
               type="button"
-              className={'wiki-opt create' + (wikiIdx === wikiMatches.length ? ' on' : '')}
-              onMouseDown={(e) => { e.preventDefault(); createAndInsertTask() }}
+              className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
+              onClick={() => setShowToc((v) => !v)}
+              title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
             >
-              <Plus size={13} />
-              <span>Создать задачу «{wiki.query.trim()}» и вставить ссылку</span>
+              <ListTree size={15} />
             </button>
           )}
-          {wikiMatches.length === 0 && !wiki.query.trim() && (
-            <div className="muted" style={{ padding: '4px 8px', fontSize: 12 }}>Начните вводить название задачи…</div>
-          )}
+          <button
+            type="button"
+            className={'icon-btn sm' + (wide ? ' active-tool' : '')}
+            onClick={toggleWide}
+            title={wide ? 'Узкая страница (как в Notion)' : 'На всю ширину'}
+          >
+            {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button
+            type="button"
+            className={'icon-btn sm' + (locked ? ' active-tool' : '')}
+            onClick={() => setLocked((v) => !v)}
+            title={locked ? 'Разблокировать редактирование' : 'Режим только для чтения'}
+          >
+            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={() => patch('notes', note.id, { pinned: !note.pinned })}
+            title={note.pinned ? 'Открепить' : 'Закрепить'}
+          >
+            {note.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={() => setConfirm(true)}
+            title="Удалить заметку"
+          >
+            <Trash2 size={15} />
+          </button>
         </div>
-      )}
+      </div>
 
-      <div className={'note-body' + (mode === 'split' ? ' split' : '')}>
-        {showEditor && (
-          <div className="note-edit-pane" onDragOver={bodyMedia.onDragOver} onDrop={bodyMedia.onDrop}>
-            <textarea
-              ref={contentRef}
-              className="note-textarea"
-              placeholder={'Пишите диздок здесь.\n\n• Ctrl+V или перетащите картинку / GIF\n• - [ ] Чек-лист (Enter продолжает список)\n• [[Название задачи]] — быстрая ссылка на задачу'}
-              value={bodyMedia.text}
-              onChange={(e) => {
-                bodyMedia.setText(e.target.value)
-                updateWiki(e.target.value, e.target.selectionStart)
-              }}
-              onClick={(e) => updateWiki(e.currentTarget.value, e.currentTarget.selectionStart)}
-              onKeyDown={onEditorKeyDown}
-              onPaste={bodyMedia.onPaste}
+      <div className="gdd-body-wrap">
+        <div className="gdd-canvas">
+          <div className={'gdd-page' + (wide ? ' wide' : '')}>
+            <div className="gdd-hero">
+              <div className="gdd-icon-wrap">
+                <button
+                  type="button"
+                  className="gdd-icon-btn"
+                  disabled={locked}
+                  onClick={() => setIconPicker((v) => !v)}
+                  title="Сменить иконку документа"
+                >
+                  {icon || '📄'}
+                </button>
+                {iconPicker && !locked && (
+                  <div className="gdd-icon-popover glass">
+                    <input
+                      className="input emoji-custom"
+                      value={icon}
+                      maxLength={4}
+                      onChange={(e) => setIcon(e.target.value)}
+                      placeholder="📄"
+                    />
+                    <div className="emoji-presets">
+                      {NOTE_EMOJIS.map((em) => (
+                        <button
+                          key={em}
+                          type="button"
+                          className={'emoji-btn' + (icon === em ? ' on' : '')}
+                          onClick={() => { setIcon(em); setIconPicker(false) }}
+                        >
+                          {em}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {locked ? (
+                <h1 className="gdd-title">{title || 'Без названия'}</h1>
+              ) : (
+                <input
+                  ref={titleRef}
+                  className="gdd-title"
+                  placeholder="Без названия"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      editorApiRef.current?.focus()
+                    }
+                  }}
+                />
+              )}
+            </div>
+
+            <RichDocEditor
+              value={content}
+              onChange={setContent}
+              onUploadingChange={setUploading}
+              onHeadingsChange={setHeadings}
+              editable={!locked}
+              variant="document"
+              placeholder="Начните писать диздок… Введите «/» для блоков, «[[» для ссылки на задачу, или вставьте фото через Ctrl+V прямо в текст"
+              editorApiRef={editorApiRef}
             />
-            {bodyMedia.renderGallery()}
           </div>
-        )}
-        {showPreview && (
-          <div className="md note-preview">
-            {bodyMedia.serialized.trim()
-              ? <MarkdownView onToggleCheckbox={handleToggleCheckbox}>{bodyMedia.serialized}</MarkdownView>
-              : <span className="muted">Здесь появится предпросмотр заметки…</span>}
-          </div>
+        </div>
+
+        {showToc && headings.length >= 2 && (
+          <aside className="gdd-toc" aria-label="Оглавление">
+            <div className="gdd-toc-title">Оглавление</div>
+            {headings.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                className={`gdd-toc-item lvl-${h.level}`}
+                onClick={() => editorApiRef.current?.scrollToPos(h.pos)}
+              >
+                {h.text}
+              </button>
+            ))}
+          </aside>
         )}
       </div>
 
-      {bodyMedia.fileInput}
       {confirm && (
         <ConfirmDialog
           text={`Заметка «${note.title}» будет удалена.`}
