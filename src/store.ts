@@ -133,6 +133,13 @@ export const useStore = create<State>((set, get) => {
           notify(nextAssignee, id, 'assigned')
         }
       }
+      if (table === 'tasks' && 'column_id' in patch) {
+        const prevCol = get().columns.find((c) => c.id === (prev as Task).column_id)
+        const nextCol = get().columns.find((c) => c.id === (patch as Partial<Task>).column_id)
+        if (prevCol && !prevCol.is_done && nextCol?.is_done) {
+          window.dispatchEvent(new CustomEvent('task-completed', { detail: { taskId: id, colId: nextCol.id } }))
+        }
+      }
       api.update(table, id, patch).catch((err) => {
         apply({ table, type: 'UPDATE', row: prev as never })
         get().toast('Не удалось сохранить: ' + err.message)

@@ -1316,3 +1316,161 @@
     transform-origin: bottom center;
   }
 }
+
+/* ===== Живое стекло и микро-анимации ===== */
+
+/* Курсорный световой блик на карточках */
+.card {
+  position: relative;
+  overflow: hidden;
+}
+.card > * {
+  position: relative;
+  z-index: 1;
+}
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, 0.14),
+    rgba(255, 255, 255, 0.03) 42%,
+    transparent 70%
+  );
+  transition: opacity 220ms ease;
+}
+[data-theme='light'] .card::before {
+  background: radial-gradient(
+    240px circle at var(--mx, 50%) var(--my, 0%),
+    rgba(255, 255, 255, 0.85),
+    rgba(10, 132, 255, 0.07) 42%,
+    transparent 72%
+  );
+}
+.card:hover:not(.dragging):not(.overlay)::before {
+  opacity: 1;
+}
+
+/* Подсветка и анимация завершения в «Готово» */
+.col.col-done.over {
+  border-color: rgba(48, 209, 88, 0.45);
+  background:
+    linear-gradient(180deg, rgba(48, 209, 88, 0.1), transparent 45%),
+    var(--glass);
+  box-shadow:
+    inset 0 1px 0 rgba(48, 209, 88, 0.25),
+    0 12px 32px rgba(48, 209, 88, 0.14);
+}
+.col.done-pulse .col-head .dot {
+  animation: doneDotPulse 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.col.done-pulse .col-count {
+  animation: doneCountPulse 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes doneDotPulse {
+  0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48, 209, 88, 0.65); }
+  45% { transform: scale(1.38); box-shadow: 0 0 0 8px rgba(48, 209, 88, 0); }
+  100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(48, 209, 88, 0); }
+}
+@keyframes doneCountPulse {
+  0% { transform: scale(1); color: inherit; }
+  40% { transform: scale(1.22); color: #30d158; }
+  100% { transform: scale(1); color: inherit; }
+}
+
+.card.just-done {
+  animation: doneSettle 850ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+.card.just-done::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(48, 209, 88, 0.28) 48%,
+    rgba(255, 255, 255, 0.3) 54%,
+    transparent 76%
+  );
+  transform: translateX(-120%);
+  animation: doneSweep 750ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes doneSettle {
+  0% {
+    transform: scale(0.985);
+    border-color: rgba(48, 209, 88, 0.65);
+    box-shadow: 0 0 0 0 rgba(48, 209, 88, 0.45), var(--highlight);
+  }
+  42% {
+    transform: scale(1.028);
+    border-color: rgba(48, 209, 88, 0.55);
+    box-shadow: 0 0 0 7px rgba(48, 209, 88, 0), 0 10px 26px rgba(48, 209, 88, 0.22);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: var(--highlight);
+  }
+}
+@keyframes doneSweep {
+  from { transform: translateX(-120%); opacity: 0.95; }
+  to { transform: translateX(120%); opacity: 0; }
+}
+
+.done-burst-icon {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  color: #30d158;
+  pointer-events: none;
+  filter: drop-shadow(0 0 6px rgba(48, 209, 88, 0.45));
+  animation: checkPop 880ms cubic-bezier(0.2, 0.9, 0.3, 1.2) forwards;
+}
+@keyframes checkPop {
+  0% { opacity: 0; transform: scale(0.45) rotate(-18deg); }
+  25% { opacity: 1; transform: scale(1.15) rotate(0deg); }
+  75% { opacity: 1; transform: scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: scale(0.85) translateY(-4px); }
+}
+
+/* Переходы между страницами */
+.page-transition {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  animation: pageEnter 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes pageEnter {
+  from {
+    opacity: 0;
+    transform: translateY(7px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-transition,
+  .card.just-done,
+  .card.just-done::after,
+  .col.done-pulse .col-head .dot,
+  .col.done-pulse .col-count,
+  .done-burst-icon {
+    animation: none;
+  }
+  .card::before {
+    display: none;
+  }
+}

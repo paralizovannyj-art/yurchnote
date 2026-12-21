@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
   useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragStartEvent,
@@ -40,8 +40,26 @@ function Column({
   const { setNodeRef, isOver } = useDroppable({ id: 'col:' + col.id })
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
+  const [donePulse, setDonePulse] = useState(false)
   const cancelRef = useRef(false)
   const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
+
+  useEffect(() => {
+    if (!col.is_done) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onDone = (e: Event) => {
+      const detail = (e as CustomEvent<{ taskId: string; colId: string }>).detail
+      if (detail?.colId !== col.id) return
+      setDonePulse(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => setDonePulse(false), 750)
+    }
+    window.addEventListener('task-completed', onDone)
+    return () => {
+      window.removeEventListener('task-completed', onDone)
+      clearTimeout(timer)
+    }
+  }, [col.id, col.is_done])
 
   const submit = () => {
     if (title.trim()) createTask(title, col.id, defaults)
@@ -49,7 +67,7 @@ function Column({
   }
 
   return (
-    <div className={'col' + (isOver ? ' over' : '')}>
+    <div className={'col' + (col.is_done ? ' col-done' : '') + (donePulse ? ' done-pulse' : '') + (isOver ? ' over' : '')}>
       <div className="col-head">
         <span className="dot" style={{ background: dotColor }} />
         <span className="col-title">{col.title}</span>
@@ -281,6 +299,13 @@ export default function BoardPage() {
       }
     }
     commitTaskOrder(a.id, targetCol, orderedIds, index, full)
+    if (hideDone) {
+      const prevCol = columns.find((c) => c.id === a.column_id)
+      const nextCol = columns.find((c) => c.id === targetCol)
+      if (prevCol && !prevCol.is_done && nextCol?.is_done) {
+        toast('Задача отмечена готовой')
+      }
+    }
   }
 
   return (

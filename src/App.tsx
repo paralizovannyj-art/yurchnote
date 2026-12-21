@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { Route, Routes, Navigate } from 'react-router-dom'
+import { Route, Routes, Navigate, useLocation } from 'react-router-dom'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
@@ -15,6 +15,7 @@ import { createTask } from './lib/tasks'
 export default function App() {
   const { me, ready, loading, init } = useStore()
   const { open } = useOpenTask()
+  const location = useLocation()
 
   useEffect(() => { init() }, [init])
 
@@ -46,12 +47,14 @@ export default function App() {
       <Backdrop />
       <Sidebar />
       <main className="main">
-        <Routes>
-          <Route path="/" element={<BoardPage />} />
-          <Route path="/notes" element={<NotesPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <div key={location.pathname} className="page-transition">
+          <Routes>
+            <Route path="/" element={<BoardPage />} />
+            <Route path="/notes" element={<NotesPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
       </main>
       <TaskDrawer />
       <TaskContextMenu />

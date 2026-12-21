@@ -1,6 +1,7 @@
+import { useEffect, useState, type PointerEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Diamond } from 'lucide-react'
+import { CheckCircle2, Diamond } from 'lucide-react'
 import { useStore } from '../../store'
 import { Avatar, LabelChip, prio } from '../../components/ui'
 import { openTaskContextMenu, useActiveContextTaskId } from '../../components/TaskContextMenu'
@@ -22,6 +23,31 @@ export default function TaskCard({
   const { profiles, labels, columns, milestones, checkpoints } = useStore()
   const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
+  const [justDone, setJustDone] = useState(false)
+
+  useEffect(() => {
+    if (overlay) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onDone = (e: Event) => {
+      const detail = (e as CustomEvent<{ taskId: string; colId: string }>).detail
+      if (detail?.taskId !== task.id) return
+      setJustDone(true)
+      clearTimeout(timer)
+      timer = setTimeout(() => setJustDone(false), 950)
+    }
+    window.addEventListener('task-completed', onDone)
+    return () => {
+      window.removeEventListener('task-completed', onDone)
+      clearTimeout(timer)
+    }
+  }, [overlay, task.id])
+
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    if (overlay || e.pointerType === 'touch') return
+    const rect = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`)
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`)
+  }
 
   const user = profiles.find((p) => p.id === task.assignee_id)
   const tl = labels.filter((l) => task.label_ids.includes(l.id))
@@ -44,9 +70,11 @@ export default function TaskCard({
         (overlay ? ' overlay' : '') +
         (highlighted ? ' highlighted' : '') +
         (dimmed ? ' dimmed' : '') +
+        (justDone ? ' just-done' : '') +
         (!overlay && activeCtxId === task.id ? ' ctx-active' : '')
       }
       onClick={() => onOpen(task.id)}
+      onPointerMove={handlePointerMove}
       {...attributes}
       {...listeners}
       onContextMenu={(e) => {
@@ -56,6 +84,7 @@ export default function TaskCard({
         openTaskContextMenu(task.id, e.clientX, e.clientY)
       }}
     >
+      {justDone && <CheckCircle2 size={14} className="done-burst-icon" aria-hidden />}
       {(tl.length > 0 || stage) && (
         <div className="card-top">
           <div className="card-labels">
