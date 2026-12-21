@@ -11,14 +11,10 @@ export default function TaskCard({
   task,
   onOpen,
   overlay,
-  highlighted,
-  dimmed,
 }: {
   task: Task
   onOpen: (id: string) => void
   overlay?: boolean
-  highlighted?: boolean
-  dimmed?: boolean
 }) {
   const { profiles, labels, columns, milestones, checkpoints, subtasks, comments } = useStore()
   const justDone = useStore((s) => !overlay && !!s.completedTasks[task.id])
@@ -48,14 +44,11 @@ export default function TaskCard({
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
-        ...(highlighted && stage ? { borderColor: stage.color, boxShadow: `0 0 0 1px ${stage.color}55, 0 8px 24px ${stage.color}22` } : {}),
       }}
       className={
         'card' +
         (isDragging ? ' dragging' : '') +
         (overlay ? ' overlay' : '') +
-        (highlighted ? ' highlighted' : '') +
-        (dimmed ? ' dimmed' : '') +
         (justDone ? ' just-done' : '') +
         (!overlay && activeCtxId === task.id ? ' ctx-active' : '')
       }
@@ -71,16 +64,16 @@ export default function TaskCard({
       }}
     >
       {justDone && <CheckCircle2 size={14} className="done-burst-icon" aria-hidden />}
-      {(tl.length > 0 || stage) && (
+      {(tl.length > 0 || cp) && (
         <div className="card-top">
           <div className="card-labels">
             {tl[0] && <LabelChip label={tl[0]} />}
             {tl.length > 1 && <span className="chip-more">+{tl.length - 1}</span>}
           </div>
-          {stage && (
-            <span className="card-stage" title={cp ? `${stage.title} · ${cp.title}` : stage.title}>
-              <span className="dot" style={{ background: stage.color }} />
-              {cp ? <><Diamond size={9} />{cp.title}</> : stage.title}
+          {cp && (
+            <span className="card-stage" title={stage ? `${stage.title} · ${cp.title}` : cp.title}>
+              <Diamond size={9} style={{ color: stage?.color ?? 'var(--accent)', flex: 'none' }} />
+              <span>{cp.title}</span>
             </span>
           )}
         </div>

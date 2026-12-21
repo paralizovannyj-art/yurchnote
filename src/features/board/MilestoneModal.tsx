@@ -11,7 +11,15 @@ const STATUSES: { value: StageStatus; label: string }[] = [
   { value: 'done', label: 'Завершён' },
 ]
 
-export default function MilestoneModal({ milestone, onClose }: { milestone: Milestone | null; onClose: () => void }) {
+export default function MilestoneModal({
+  milestone,
+  onClose,
+  onCreated,
+}: {
+  milestone: Milestone | null
+  onClose: () => void
+  onCreated?: (stageId: string) => void
+}) {
   const { milestones, checkpoints, tasks, add, patch, del, toast } = useStore()
   const [title, setTitle] = useState(milestone?.title ?? '')
   const [description, setDescription] = useState(milestone?.description ?? '')
@@ -28,8 +36,13 @@ export default function MilestoneModal({ milestone, onClose }: { milestone: Mile
       milestones.filter((m) => m.id !== milestone?.id && m.status === 'active').forEach((m) => patch('milestones', m.id, { status: 'upcoming' }))
     }
     const data = { title: title.trim(), description, start_date: null, end_date: null, color, status }
-    if (milestone) patch('milestones', milestone.id, data)
-    else add('milestones', { id: uid(), ...data, position: milestones.length ? Math.max(...milestones.map((m) => m.position)) + 1 : 1, created_at: new Date().toISOString() })
+    if (milestone) {
+      patch('milestones', milestone.id, data)
+    } else {
+      const newId = uid()
+      add('milestones', { id: newId, ...data, position: milestones.length ? Math.max(...milestones.map((m) => m.position)) + 1 : 1, created_at: new Date().toISOString() })
+      onCreated?.(newId)
+    }
     onClose()
   }
 

@@ -1,10 +1,46 @@
 import { useStore, byPos } from '../store'
 import { uid } from './positions'
-import type { Task } from '../data/types'
+import type { Milestone, Task } from '../data/types'
+
+const ACTIVE_STAGE_KEY = 'yurchnote-active-stage'
+let currentActiveStageId: string | null = null
+
+export function getStoredActiveStageId(): string | null {
+  if (currentActiveStageId) return currentActiveStageId
+  try {
+    return localStorage.getItem(ACTIVE_STAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredActiveStageId(id: string | null): void {
+  currentActiveStageId = id
+  try {
+    if (id) localStorage.setItem(ACTIVE_STAGE_KEY, id)
+    else localStorage.removeItem(ACTIVE_STAGE_KEY)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resolveFallbackStageId(milestones: Milestone[]): string | null {
+  const ms = [...milestones].sort(byPos)
+  return ms.find((m) => m.status === 'active')?.id ?? ms[0]?.id ?? null
+}
+
+export function effectiveTaskStageId(task: Pick<Task, 'milestone_id'>, milestones: Milestone[]): string | null {
+  if (task.milestone_id && milestones.some((m) => m.id === task.milestone_id)) {
+    return task.milestone_id
+  }
+  return resolveFallbackStageId(milestones)
+}
 
 export function defaultMilestoneId(): string | null {
-  const ms = [...useStore.getState().milestones].sort(byPos)
-  return ms.find((m) => m.status === 'active')?.id ?? ms[0]?.id ?? null
+  const ms = useStore.getState().milestones
+  const stored = getStoredActiveStageId()
+  if (stored && ms.some((m) => m.id === stored)) return stored
+  return resolveFallbackStageId(ms)
 }
 
 export function createTask(title: string, columnId?: string, extra: Partial<Task> = {}) {

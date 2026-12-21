@@ -1,13 +1,12 @@
-import { useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Minus, Pencil, Plus, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { uid } from '../../lib/positions'
+import { effectiveTaskStageId } from '../../lib/tasks'
 import type { Checkpoint, Milestone, StageStatus } from '../../data/types'
-
-export type RouteFilterMode = 'filter' | 'highlight'
 
 function pluralTasks(n: number) {
   const m10 = n % 10, m100 = n % 100
@@ -71,6 +70,53 @@ function CheckpointPill({
   )
 }
 
+function CollapsedStagePill({
+  stage,
+  index,
+  selected,
+  totalTasks,
+  doneTasks,
+  isDraggingTask,
+  onSelect,
+}: {
+  stage: Milestone
+  index: number
+  selected: boolean
+  totalTasks: number
+  doneTasks: number
+  isDraggingTask: boolean
+  onSelect: () => void
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: 'drop-stage-mini:' + stage.id, disabled: !isDraggingTask })
+  const pillRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (selected && pillRef.current) {
+      pillRef.current.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+    }
+  }, [selected])
+
+  return (
+    <button
+      ref={(el) => {
+        pillRef.current = el
+        setNodeRef(el)
+      }}
+      type="button"
+      className={'route-mini-pill' + (selected ? ' on' : '') + (isOver ? ' drop-over' : '')}
+      style={{ ['--stage-color' as string]: stage.color }}
+      onClick={onSelect}
+      title={`${stage.title} · ${doneTasks}/${totalTasks}`}
+    >
+      <span className={'route-mini-orb ' + stage.status}>
+        {stage.status === 'done' ? <Check size={9} /> : index + 1}
+      </span>
+      <span className="route-mini-title">{stage.title}</span>
+      <span className="route-mini-count">{doneTasks}/{totalTasks}</span>
+    </button>
+  )
+}
+
 function StageNode({
   stage,
   index,
@@ -105,8 +151,15 @@ function StageNode({
   const { add, patch, del } = useStore()
   const { attributes, listeners, setNodeRef: setSortRef, transform, transition, isDragging } = useSortable({ id: 'stage:' + stage.id })
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'drop-stage:' + stage.id, disabled: !isDraggingTask })
+  const nodeRef = useRef<HTMLDivElement | null>(null)
   const [addingCp, setAddingCp] = useState(false)
   const [cpTitle, setCpTitle] = useState('')
+
+  useEffect(() => {
+    if (selected && nodeRef.current) {
+      nodeRef.current.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+    }
+  }, [selected])
 
   const pct = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : (stage.status === 'done' ? 100 : 0)
 
@@ -134,7 +187,10 @@ function StageNode({
 
   return (
     <div
-      ref={setSortRef}
+      ref={(el) => {
+        nodeRef.current = el
+        setSortRef(el)
+      }}
       style={{
         transform: CSS.Transform.toString(transform),
         transition,
@@ -222,28 +278,25 @@ function StageNode({
           </div>
         )}
       </div>
+      <span className="stage-open-indicator" aria-hidden />
     </div>
   )
 }
 
 export default function ProjectRoute({
-  selectedStageId,
+  activeStageId,
   selectedCpId,
-  mode,
   isDraggingTask,
   onSelectStage,
   onSelectCp,
-  onModeChange,
   onAddStage,
   onEditStage,
 }: {
-  selectedStageId: string | null
+  activeStageId: string | null
   selectedCpId: string | null
-  mode: RouteFilterMode
   isDraggingTask: boolean
-  onSelectStage: (id: string | null) => void
+  onSelectStage: (id: string) => void
   onSelectCp: (stageId: string, cpId: string | null) => void
-  onModeChange: (m: RouteFilterMode) => void
   onAddStage: () => void
   onEditStage: (m: Milestone) => void
 }) {
@@ -260,11 +313,12 @@ export default function ProjectRoute({
   const taskStatsByStage = new Map<string, { total: number; done: number }>()
   const taskStatsByCp = new Map<string, { total: number; done: number }>()
   for (const t of tasks) {
-    if (t.milestone_id) {
-      const s = taskStatsByStage.get(t.milestone_id) ?? { total: 0, done: 0 }
+    const sid = effectiveTaskStageId(t, stages)
+    if (sid) {
+      const s = taskStatsByStage.get(sid) ?? { total: 0, done: 0 }
       s.total++
       if (doneCols.has(t.column_id)) s.done++
-      taskStatsByStage.set(t.milestone_id, s)
+      taskStatsByStage.set(sid, s)
     }
     if (t.checkpoint_id) {
       const c = taskStatsByCp.get(t.checkpoint_id) ?? { total: 0, done: 0 }
@@ -282,9 +336,6 @@ export default function ProjectRoute({
     patch('milestones', m.id, { status: next })
   }
 
-  const selectedStage = stages.find((s) => s.id === selectedStageId)
-  const selectedCp = checkpoints.find((c) => c.id === selectedCpId)
-
   return (
     <section className={'route-panel glass' + (collapsed ? ' collapsed' : '') + (isDraggingTask ? ' drop-hint' : '')}>
       <div className="route-head">
@@ -294,26 +345,30 @@ export default function ProjectRoute({
             <div className="route-overall-bar"><div style={{ width: totalPct + '%' }} /></div>
             <span className="route-overall-pct">{totalPct}%</span>
           </div>
-          {isDraggingTask && <span className="route-drop-tip">Перетащите сюда, чтобы сменить этап</span>}
+          {isDraggingTask && <span className="route-drop-tip">Перетащите на этап, чтобы перенести задачу</span>}
         </div>
 
+        {collapsed && stages.length > 0 && (
+          <div className="route-mini-stages" role="tablist" aria-label="Этапы проекта">
+            {stages.map((m, i) => {
+              const st = taskStatsByStage.get(m.id) ?? { total: 0, done: 0 }
+              return (
+                <CollapsedStagePill
+                  key={m.id}
+                  stage={m}
+                  index={i}
+                  selected={activeStageId === m.id}
+                  totalTasks={st.total}
+                  doneTasks={st.done}
+                  isDraggingTask={isDraggingTask}
+                  onSelect={() => onSelectStage(m.id)}
+                />
+              )
+            })}
+          </div>
+        )}
+
         <div className="route-tools">
-          {(selectedStage || selectedCp) && (
-            <>
-              <div className="seg sm">
-                <button type="button" className={mode === 'filter' ? 'on' : ''} onClick={() => onModeChange('filter')}>Фильтр</button>
-                <button type="button" className={mode === 'highlight' ? 'on' : ''} onClick={() => onModeChange('highlight')}>Подсветка</button>
-              </div>
-              <button
-                type="button"
-                className="filter-chip on"
-                onClick={() => onSelectStage(null)}
-                title="Показать все этапы"
-              >
-                {selectedCp ? `◆ ${selectedCp.title}` : selectedStage?.title} <X size={12} />
-              </button>
-            </>
-          )}
           {!collapsed && (
             <div className="zoom-ctrl" title="Масштаб маршрута">
               <button type="button" className="icon-btn sm" onClick={() => setZoom((z) => Math.max(0.85, +(z - 0.1).toFixed(2)))} disabled={zoom <= 0.85}><Minus size={13} /></button>
@@ -359,7 +414,7 @@ export default function ProjectRoute({
                       <StageNode
                         stage={m}
                         index={i}
-                        selected={selectedStageId === m.id && !selectedCpId}
+                        selected={activeStageId === m.id}
                         selectedCpId={selectedCpId}
                         compact={zoom <= 0.85}
                         isDraggingTask={isDraggingTask}
@@ -367,7 +422,7 @@ export default function ProjectRoute({
                         doneTasks={st.done}
                         checkpoints={cps}
                         taskStatsByCp={taskStatsByCp}
-                        onSelectStage={() => onSelectStage(selectedStageId === m.id && !selectedCpId ? null : m.id)}
+                        onSelectStage={() => onSelectStage(m.id)}
                         onSelectCp={(cpId) => onSelectCp(m.id, selectedCpId === cpId ? null : cpId)}
                         onEdit={() => onEditStage(m)}
                         onCycleStatus={() => cycleStatus(m)}

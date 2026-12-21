@@ -5,17 +5,75 @@ import {
   useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
-import { Eye, EyeOff, Plus, Search } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Plus, Search, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
-import { createTask, defaultMilestoneId } from '../../lib/tasks'
+import {
+  createTask,
+  effectiveTaskStageId,
+  getStoredActiveStageId,
+  resolveFallbackStageId,
+  setStoredActiveStageId,
+} from '../../lib/tasks'
 import { Avatar, EmptyState, PRIORITIES, useOpenTask } from '../../components/ui'
 import MilestoneModal from './MilestoneModal'
-import ProjectRoute, { type RouteFilterMode } from './ProjectRoute'
+import ProjectRoute from './ProjectRoute'
 import TaskCard from './TaskCard'
 import type { Column as Col, Milestone, Priority, Task } from '../../data/types'
 
 const COL_DOTS = ['#8e8e93', '#0a84ff', '#ff9f0a', '#af52de', '#30d158']
+
+function extractDropStageId(id: string): string | null {
+  if (id.startsWith('drop-stage:')) return id.slice(11)
+  if (id.startsWith('drop-stage-tab:')) return id.slice(15)
+  if (id.startsWith('drop-stage-mini:')) return id.slice(16)
+  return null
+}
+
+function StageSwitcherTab({
+  stage,
+  active,
+  totalTasks,
+  isDraggingTask,
+  onSelect,
+}: {
+  stage: Milestone
+  active: boolean
+  totalTasks: number
+  isDraggingTask: boolean
+  onSelect: () => void
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: 'drop-stage-tab:' + stage.id, disabled: !isDraggingTask })
+  const btnRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (active && btnRef.current) {
+      btnRef.current.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
+    }
+  }, [active])
+
+  return (
+    <button
+      ref={(el) => {
+        btnRef.current = el
+        setNodeRef(el)
+      }}
+      type="button"
+      role="tab"
+      aria-selected={active}
+      className={'stage-tab' + (active ? ' on' : '') + (isOver ? ' drop-over' : '')}
+      style={{ ['--stage-color' as string]: stage.color }}
+      onClick={onSelect}
+      title={stage.title}
+    >
+      <span className={'stage-tab-dot ' + stage.status} style={stage.status === 'done' ? undefined : { background: stage.color }}>
+        {stage.status === 'done' && <Check size={9} />}
+      </span>
+      <span className="stage-tab-title">{stage.title}</span>
+      <span className="stage-tab-count">{totalTasks}</span>
+    </button>
+  )
+}
 
 function Column({
   col,
@@ -26,7 +84,7 @@ function Column({
   onShowDone,
   onOpen,
   defaults,
-  highlightMatch,
+  stageKey,
   isOverCol,
 }: {
   col: Col
@@ -37,7 +95,7 @@ function Column({
   onShowDone: () => void
   onOpen: (id: string) => void
   defaults: Partial<Task>
-  highlightMatch: ((t: Task) => 'match' | 'dim' | null)
+  stageKey: string
   isOverCol?: boolean
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:' + col.id })
@@ -78,18 +136,15 @@ function Column({
           </div>
         ) : (
           <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-            {tasks.map((t) => {
-              const hl = highlightMatch(t)
-              return (
+            <div key={stageKey} className="col-stage-cards">
+              {tasks.map((t) => (
                 <TaskCard
                   key={t.id}
                   task={t}
                   onOpen={onOpen}
-                  highlighted={hl === 'match'}
-                  dimmed={hl === 'dim'}
                 />
-              )
-            })}
+              ))}
+            </div>
           </SortableContext>
         )}
       </div>
@@ -124,9 +179,9 @@ export default function BoardPage() {
   const { open } = useOpenTask()
 
   const [q, setQ] = useState('')
-  const [selectedStageId, setSelectedStageId] = useState<string | null>(null)
+  const [stageId, setStageId] = useState<string | null>(() => getStoredActiveStageId())
+  const [stageDir, setStageDir] = useState<1 | -1>(1)
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null)
-  const [routeMode, setRouteMode] = useState<RouteFilterMode>('filter')
   const [assignee, setAssignee] = useState('')
   const [priority, setPriority] = useState<'' | Priority>('')
   const [hideDone, setHideDone] = useState(false)
@@ -138,14 +193,73 @@ export default function BoardPage() {
   const cols = useMemo(() => [...columns].sort(byPos), [columns])
   const stages = useMemo(() => [...milestones].sort(byPos), [milestones])
 
+  const activeStageId = useMemo(() => {
+    if (stageId && stages.some((m) => m.id === stageId)) return stageId
+    return resolveFallbackStageId(stages)
+  }, [stageId, stages])
+
+  const activeStageIndex = useMemo(
+    () => stages.findIndex((m) => m.id === activeStageId),
+    [stages, activeStageId],
+  )
+  const activeStage = activeStageIndex >= 0 ? stages[activeStageIndex] : null
+  const selectedCp = useMemo(
+    () => (selectedCpId ? checkpoints.find((c) => c.id === selectedCpId && c.milestone_id === activeStageId) ?? null : null),
+    [checkpoints, selectedCpId, activeStageId],
+  )
+
   useEffect(() => {
-    if (selectedStageId && !milestones.some((m) => m.id === selectedStageId)) {
-      setSelectedStageId(null)
-      setSelectedCpId(null)
-    } else if (selectedCpId && !checkpoints.some((c) => c.id === selectedCpId)) {
+    setStoredActiveStageId(activeStageId)
+  }, [activeStageId])
+
+  useEffect(() => {
+    if (selectedCpId && !checkpoints.some((c) => c.id === selectedCpId && c.milestone_id === activeStageId)) {
       setSelectedCpId(null)
     }
-  }, [milestones, checkpoints, selectedStageId, selectedCpId])
+  }, [checkpoints, selectedCpId, activeStageId])
+
+  const selectStage = useCallback((nextId: string) => {
+    if (nextId === activeStageId) {
+      setSelectedCpId(null)
+      return
+    }
+    const nextIdx = stages.findIndex((m) => m.id === nextId)
+    if (nextIdx >= 0 && activeStageIndex >= 0) {
+      setStageDir(nextIdx >= activeStageIndex ? 1 : -1)
+    } else {
+      setStageDir(1)
+    }
+    setStageId(nextId)
+    setSelectedCpId(null)
+  }, [activeStageId, activeStageIndex, stages])
+
+  useEffect(() => {
+    if (stages.length < 2) return
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const el = e.target as HTMLElement | null
+      if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
+      if (document.querySelector('.overlay, .ctx-menu, .notif-popover')) return
+      if (e.key === 'ArrowLeft' && activeStageIndex > 0) {
+        e.preventDefault()
+        selectStage(stages[activeStageIndex - 1].id)
+      } else if (e.key === 'ArrowRight' && activeStageIndex >= 0 && activeStageIndex < stages.length - 1) {
+        e.preventDefault()
+        selectStage(stages[activeStageIndex + 1].id)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [stages, activeStageIndex, selectStage])
+
+  const taskCountByStage = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const t of tasks) {
+      const sid = effectiveTaskStageId(t, stages)
+      if (sid) map.set(sid, (map.get(sid) ?? 0) + 1)
+    }
+    return map
+  }, [tasks, stages])
 
   const isDraggingStage = !!dragId && dragId.startsWith('stage:')
   const isDraggingTask = !!dragId && !isDraggingStage
@@ -160,7 +274,7 @@ export default function BoardPage() {
     }
     const routeContainers = args.droppableContainers.filter((c) => {
       const id = String(c.id)
-      return id.startsWith('drop-cp:') || id.startsWith('drop-stage:')
+      return id.startsWith('drop-cp:') || extractDropStageId(id) !== null
     })
     const routeHits = pointerWithin({ ...args, droppableContainers: routeContainers })
     if (routeHits.length > 0) {
@@ -169,55 +283,53 @@ export default function BoardPage() {
     }
     const boardContainers = args.droppableContainers.filter((c) => {
       const id = String(c.id)
-      return !id.startsWith('stage:') && !id.startsWith('drop-stage:') && !id.startsWith('drop-cp:')
+      return !id.startsWith('stage:') && !id.startsWith('drop-cp:') && extractDropStageId(id) === null
     })
     return closestCorners({ ...args, droppableContainers: boardContainers })
   }, [])
 
-  const matchesStageSelection = useCallback((t: Task) => {
-    if (selectedCpId) return t.checkpoint_id === selectedCpId
-    if (selectedStageId) return t.milestone_id === selectedStageId
-    return true
-  }, [selectedStageId, selectedCpId])
-
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase()
-    return tasks.filter((t) =>
-      (!query || (t.title + ' ' + t.description).toLowerCase().includes(query)) &&
-      (!assignee || (assignee === 'none' ? !t.assignee_id : t.assignee_id === assignee)) &&
-      (!priority || t.priority === priority) &&
-      (routeMode === 'highlight' || matchesStageSelection(t)),
-    )
-  }, [tasks, q, assignee, priority, routeMode, matchesStageSelection])
+    return tasks.filter((t) => {
+      if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
+      if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
+      if (query && !(t.title + ' ' + t.description).toLowerCase().includes(query)) return false
+      if (assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
+      if (priority && t.priority !== priority) return false
+      return true
+    })
+  }, [tasks, stages, activeStageId, selectedCpId, q, assignee, priority])
 
   const byCol = (id: string) => filtered.filter((t) => t.column_id === id).sort(byPos)
   const allInCol = (id: string) => tasks.filter((t) => t.column_id === id).sort(byPos)
 
-  const highlightMatch = useCallback((t: Task): 'match' | 'dim' | null => {
-    if (routeMode !== 'highlight' || (!selectedStageId && !selectedCpId)) return null
-    return matchesStageSelection(t) ? 'match' : 'dim'
-  }, [routeMode, selectedStageId, selectedCpId, matchesStageSelection])
-
   const newTaskDefaults = useMemo<Partial<Task>>(() => ({
-    milestone_id: selectedStageId ?? defaultMilestoneId(),
+    milestone_id: activeStageId,
     ...(selectedCpId ? { checkpoint_id: selectedCpId } : {}),
     ...(assignee && assignee !== 'none' ? { assignee_id: assignee } : {}),
     ...(priority ? { priority } : {}),
-  }), [selectedStageId, selectedCpId, assignee, priority])
+  }), [activeStageId, selectedCpId, assignee, priority])
 
-  const commitTaskOrder = (taskId: string, targetCol: string, orderedIds: string[], index: number, currentColTasks: Task[]) => {
+  const commitTaskOrder = (
+    taskId: string,
+    targetCol: string,
+    orderedIds: string[],
+    index: number,
+    currentColTasks: Task[],
+    extraPatch?: Partial<Task>,
+  ) => {
     const byId = new Map(currentColTasks.map((t) => [t.id, t]))
     const before = orderedIds[index - 1] ? byId.get(orderedIds[index - 1]) : undefined
     const after = orderedIds[index + 1] ? byId.get(orderedIds[index + 1]) : undefined
     if (before && after && Math.abs(after.position - before.position) < 1e-9) {
       orderedIds.forEach((id, i) => {
         const nextPos = i + 1
-        if (id === taskId) patch('tasks', id, { column_id: targetCol, position: nextPos })
+        if (id === taskId) patch('tasks', id, { column_id: targetCol, position: nextPos, ...extraPatch })
         else if (byId.get(id)?.position !== nextPos) patch('tasks', id, { position: nextPos })
       })
       return
     }
-    patch('tasks', taskId, { column_id: targetCol, position: posBetween(before?.position, after?.position) })
+    patch('tasks', taskId, { column_id: targetCol, position: posBetween(before?.position, after?.position), ...extraPatch })
   }
 
   const onDragOver = (e: DragOverEvent) => {
@@ -228,7 +340,7 @@ export default function BoardPage() {
     const overId = String(e.over.id)
     if (overId.startsWith('col:')) {
       setOverColId(overId.slice(4))
-    } else if (overId.startsWith('drop-stage:') || overId.startsWith('drop-cp:')) {
+    } else if (overId.startsWith('drop-cp:') || extractDropStageId(overId) !== null) {
       setOverColId(null)
     } else {
       const t = tasks.find((x) => x.id === overId)
@@ -273,11 +385,11 @@ export default function BoardPage() {
       return
     }
 
-    // Dropping a task onto a Stage node on the Roadmap
-    if (overId.startsWith('drop-stage:')) {
-      const stageId = overId.slice(11)
-      const stage = milestones.find((m) => m.id === stageId)
-      if (stage && a.milestone_id !== stage.id) {
+    // Dropping a task onto a Stage node or Stage switcher tab
+    const dropStageId = extractDropStageId(overId)
+    if (dropStageId) {
+      const stage = milestones.find((m) => m.id === dropStageId)
+      if (stage && effectiveTaskStageId(a, stages) !== stage.id) {
         patch('tasks', a.id, { milestone_id: stage.id, checkpoint_id: null })
         toast(`Задача перенесена в этап «${stage.title}»`)
       }
@@ -311,7 +423,8 @@ export default function BoardPage() {
         orderedIds = [...without.slice(0, index), a.id, ...without.slice(index)]
       }
     }
-    commitTaskOrder(a.id, targetCol, orderedIds, index, full)
+    const extraPatch = !a.milestone_id && activeStageId ? { milestone_id: activeStageId } : undefined
+    commitTaskOrder(a.id, targetCol, orderedIds, index, full, extraPatch)
     if (hideDone) {
       const prevCol = columns.find((c) => c.id === a.column_id)
       const nextCol = columns.find((c) => c.id === targetCol)
@@ -332,31 +445,96 @@ export default function BoardPage() {
     >
       <div className="workspace">
         <ProjectRoute
-          selectedStageId={selectedStageId}
+          activeStageId={activeStageId}
           selectedCpId={selectedCpId}
-          mode={routeMode}
           isDraggingTask={isDraggingTask}
-          onSelectStage={(id) => { setSelectedStageId(id); setSelectedCpId(null) }}
-          onSelectCp={(stageId, cpId) => { setSelectedStageId(stageId); setSelectedCpId(cpId) }}
-          onModeChange={setRouteMode}
+          onSelectStage={selectStage}
+          onSelectCp={(nextStageId, cpId) => {
+            if (nextStageId !== activeStageId) selectStage(nextStageId)
+            setSelectedCpId(cpId)
+          }}
           onAddStage={() => setEditingStage('new')}
           onEditStage={(m) => setEditingStage(m)}
         />
 
         <div className="board-controls">
+          {stages.length > 0 && (
+            <div className="stage-switcher" role="region" aria-label="Переключение этапов">
+              {stages.length > 1 && (
+                <button
+                  type="button"
+                  className="stage-switcher-nav"
+                  disabled={activeStageIndex <= 0}
+                  onClick={() => activeStageIndex > 0 && selectStage(stages[activeStageIndex - 1].id)}
+                  title="Предыдущий этап (Alt+←)"
+                  aria-label="Предыдущий этап"
+                >
+                  <ChevronLeft size={14} />
+                </button>
+              )}
+
+              <div className="stage-switcher-track" role="tablist" aria-label="Этапы">
+                {stages.map((m) => (
+                  <StageSwitcherTab
+                    key={m.id}
+                    stage={m}
+                    active={m.id === activeStageId}
+                    totalTasks={taskCountByStage.get(m.id) ?? 0}
+                    isDraggingTask={isDraggingTask}
+                    onSelect={() => selectStage(m.id)}
+                  />
+                ))}
+              </div>
+
+              {stages.length > 1 && (
+                <button
+                  type="button"
+                  className="stage-switcher-nav"
+                  disabled={activeStageIndex < 0 || activeStageIndex >= stages.length - 1}
+                  onClick={() => activeStageIndex >= 0 && activeStageIndex < stages.length - 1 && selectStage(stages[activeStageIndex + 1].id)}
+                  title="Следующий этап (Alt+→)"
+                  aria-label="Следующий этап"
+                >
+                  <ChevronRight size={14} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="stage-switcher-add"
+                onClick={() => setEditingStage('new')}
+                title="Новый этап"
+                aria-label="Добавить этап"
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+          )}
+
+          {selectedCp && (
+            <button
+              type="button"
+              className="filter-chip on"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              onClick={() => setSelectedCpId(null)}
+              title="Показать все задачи этапа"
+            >
+              <Diamond size={11} />
+              <span>{selectedCp.title}</span>
+              <X size={12} />
+            </button>
+          )}
+
           <div className="search">
             <Search size={14} />
-            <input data-search className="input" placeholder="Поиск задач ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input
+              data-search
+              className="input"
+              placeholder={activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
           </div>
-
-          <select
-            className="select inline"
-            value={selectedStageId ?? ''}
-            onChange={(e) => { setSelectedStageId(e.target.value || null); setSelectedCpId(null) }}
-          >
-            <option value="">Все этапы</option>
-            {stages.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </select>
 
           <div className="avatar-filter" role="group" aria-label="Фильтр по исполнителю">
             <button type="button" className={'filter-chip' + (!assignee ? ' on' : '')} onClick={() => setAssignee('')}>Все</button>
@@ -395,7 +573,7 @@ export default function BoardPage() {
           {cols.length === 0 ? (
             <EmptyState>Нет колонок. Добавьте их в настройках.</EmptyState>
           ) : (
-            <div className="board">
+            <div className="board" style={{ ['--stage-dir' as string]: stageDir }}>
               {cols.map((c, idx) => {
                 const colTasks = byCol(c.id)
                 return (
@@ -409,7 +587,7 @@ export default function BoardPage() {
                     onShowDone={() => setHideDone(false)}
                     onOpen={open}
                     defaults={newTaskDefaults}
-                    highlightMatch={highlightMatch}
+                    stageKey={activeStageId ?? 'empty'}
                     isOverCol={overColId === c.id}
                   />
                 )
@@ -435,6 +613,7 @@ export default function BoardPage() {
         <MilestoneModal
           milestone={editingStage === 'new' ? null : editingStage}
           onClose={() => setEditingStage(null)}
+          onCreated={(newId) => selectStage(newId)}
         />
       )}
     </DndContext>

@@ -8,6 +8,7 @@ import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, pri
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
+import { effectiveTaskStageId } from '../../lib/tasks'
 import type { Priority, Subtask, Task } from '../../data/types'
 
 function SortableSubtask({
@@ -158,13 +159,14 @@ function Inner({
   const commitTitle = () => { const t = title.trim(); if (t && t !== task.title) set({ title: t }); else setTitle(task.title) }
 
   const stages = [...milestones].sort(byPos)
-  const stageCheckpoints = checkpoints.filter((c) => c.milestone_id === task.milestone_id).sort(byPos)
+  const effectiveStageId = effectiveTaskStageId(task, milestones)
+  const stageCheckpoints = checkpoints.filter((c) => c.milestone_id === effectiveStageId).sort(byPos)
   const subs = subtasks.filter((s) => s.task_id === task.id).sort(byPos)
   const done = subs.filter((s) => s.done).length
   const cs = comments.filter((c) => c.task_id === task.id).sort((a, b) => a.created_at.localeCompare(b.created_at))
 
   const col = columns.find((c) => c.id === task.column_id)
-  const stage = milestones.find((m) => m.id === task.milestone_id)
+  const stage = milestones.find((m) => m.id === effectiveStageId)
   const cp = checkpoints.find((c) => c.id === task.checkpoint_id)
   const assignee = profiles.find((p) => p.id === task.assignee_id)
   const creator = profiles.find((p) => p.id === task.created_by)
@@ -407,7 +409,7 @@ function Inner({
             <div className="prop"><label>Этап</label>
               <select
                 className="select"
-                value={task.milestone_id ?? ''}
+                value={effectiveStageId ?? ''}
                 onChange={(e) => set({ milestone_id: e.target.value || null, checkpoint_id: null })}
               >
                 {stages.length === 0 && <option value="">Нет этапов</option>}
