@@ -1,34 +1,100 @@
-import { useMemo, useRef, useState } from 'react'
-import { DndContext, DragOverlay, PointerSensor, closestCorners, useSensor, useSensors, useDroppable, type DragEndEvent, type DragStartEvent } from '@dnd-kit/core'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import {
+  DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
+  useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragStartEvent,
+} from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
-import { Plus } from 'lucide-react'
+import { Eye, EyeOff, Plus, Search } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
-import { createTask } from '../../lib/tasks'
-import { useOpenTask, EmptyState } from '../../components/ui'
+import { createTask, defaultMilestoneId } from '../../lib/tasks'
+import { Avatar, EmptyState, PRIORITIES, useOpenTask } from '../../components/ui'
+import MilestoneModal from '../roadmap/MilestoneModal'
+import ProjectRoute, { type RouteFilterMode } from './ProjectRoute'
 import TaskCard from './TaskCard'
-import type { Column as Col, Task } from '../../data/types'
+import type { Column as Col, Milestone, Priority, Task } from '../../data/types'
 
-function Column({ col, tasks, onOpen, defaults }: { col: Col; tasks: Task[]; onOpen: (id: string) => void; defaults: Partial<Task> }) {
+const COL_DOTS = ['#8e8e93', '#0a84ff', '#ff9f0a', '#af52de', '#30d158']
+
+function Column({
+  col,
+  colIndex,
+  tasks,
+  hiddenDoneCount,
+  hideDone,
+  onShowDone,
+  onOpen,
+  defaults,
+  highlightMatch,
+}: {
+  col: Col
+  colIndex: number
+  tasks: Task[]
+  hiddenDoneCount: number
+  hideDone: boolean
+  onShowDone: () => void
+  onOpen: (id: string) => void
+  defaults: Partial<Task>
+  highlightMatch: ((t: Task) => 'match' | 'dim' | null)
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:' + col.id })
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
   const cancelRef = useRef(false)
+  const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
+
   const submit = () => {
     if (title.trim()) createTask(title, col.id, defaults)
     setTitle('')
   }
+
   return (
     <div className={'col' + (isOver ? ' over' : '')}>
-      <div className="col-head">{col.title}<span className="col-count">{tasks.length}</span></div>
+      <div className="col-head">
+        <span className="dot" style={{ background: dotColor }} />
+        <span className="col-title">{col.title}</span>
+        <span className="col-count">{hideDone && col.is_done ? hiddenDoneCount : tasks.length}</span>
+        <button
+          type="button"
+          className="icon-btn sm col-plus"
+          onClick={() => setAdding(true)}
+          title={`Добавить задачу в «${col.title}»`}
+          aria-label={`Добавить задачу в ${col.title}`}
+        >
+          <Plus size={15} />
+        </button>
+      </div>
       <div className="col-body" ref={setNodeRef}>
-        <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-          {tasks.map((t) => <TaskCard key={t.id} task={t} onOpen={onOpen} />)}
-        </SortableContext>
+        {hideDone && col.is_done ? (
+          <div className="col-hidden-done">
+            <span>{hiddenDoneCount > 0 ? `Скрыто готовых: ${hiddenDoneCount}` : 'Завершённых задач нет'}</span>
+            {hiddenDoneCount > 0 && (
+              <button type="button" className="btn sm" onClick={onShowDone}>Показать</button>
+            )}
+          </div>
+        ) : (
+          <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+            {tasks.map((t) => {
+              const hl = highlightMatch(t)
+              return (
+                <TaskCard
+                  key={t.id}
+                  task={t}
+                  onOpen={onOpen}
+                  highlighted={hl === 'match'}
+                  dimmed={hl === 'dim'}
+                />
+              )
+            })}
+          </SortableContext>
+        )}
       </div>
       {adding ? (
         <input
-          className="input add-input" autoFocus placeholder="Название задачи, Enter" value={title}
+          className="input add-input"
+          autoFocus
+          placeholder="Название задачи, Enter"
+          value={title}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter') submit()
@@ -36,41 +102,96 @@ function Column({ col, tasks, onOpen, defaults }: { col: Col; tasks: Task[]; onO
           }}
           onBlur={() => {
             if (cancelRef.current) { cancelRef.current = false; return }
-            submit(); setAdding(false)
+            submit()
+            setAdding(false)
           }}
         />
       ) : (
-        <button className="add-task" onClick={() => setAdding(true)}><Plus size={15} />Добавить задачу</button>
+        <button type="button" className="add-task" onClick={() => setAdding(true)}>
+          <Plus size={15} />Добавить задачу
+        </button>
       )}
     </div>
   )
 }
 
 export default function BoardPage() {
-  const { columns, tasks, profiles, milestones, me, patch } = useStore()
+  const { columns, tasks, profiles, milestones, checkpoints, patch, toast } = useStore()
   const { open } = useOpenTask()
-  const [assignee, setAssignee] = useState('')
-  const [milestone, setMilestone] = useState('')
-  const [dragId, setDragId] = useState<string | null>(null)
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
 
+  const [q, setQ] = useState('')
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null)
+  const [selectedCpId, setSelectedCpId] = useState<string | null>(null)
+  const [routeMode, setRouteMode] = useState<RouteFilterMode>('filter')
+  const [assignee, setAssignee] = useState('')
+  const [priority, setPriority] = useState<'' | Priority>('')
+  const [hideDone, setHideDone] = useState(false)
+  const [editingStage, setEditingStage] = useState<Milestone | 'new' | null>(null)
+  const [dragId, setDragId] = useState<string | null>(null)
+
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const cols = useMemo(() => [...columns].sort(byPos), [columns])
-  const filtered = useMemo(
-    () => tasks.filter((t) =>
+  const stages = useMemo(() => [...milestones].sort(byPos), [milestones])
+
+  const isDraggingStage = !!dragId && dragId.startsWith('stage:')
+  const isDraggingTask = !!dragId && !isDraggingStage
+  const dragTask = isDraggingTask ? tasks.find((t) => t.id === dragId) : undefined
+  const dragStage = isDraggingStage ? milestones.find((m) => m.id === dragId.slice(6)) : undefined
+
+  const collisionDetection = useCallback<CollisionDetection>((args) => {
+    const activeId = String(args.active.id)
+    if (activeId.startsWith('stage:')) {
+      const stageContainers = args.droppableContainers.filter((c) => String(c.id).startsWith('stage:'))
+      return closestCenter({ ...args, droppableContainers: stageContainers })
+    }
+    const routeContainers = args.droppableContainers.filter((c) => {
+      const id = String(c.id)
+      return id.startsWith('drop-cp:') || id.startsWith('drop-stage:')
+    })
+    const routeHits = pointerWithin({ ...args, droppableContainers: routeContainers })
+    if (routeHits.length > 0) {
+      const cpHit = routeHits.find((h) => String(h.id).startsWith('drop-cp:'))
+      return cpHit ? [cpHit] : [routeHits[0]]
+    }
+    const boardContainers = args.droppableContainers.filter((c) => {
+      const id = String(c.id)
+      return !id.startsWith('stage:') && !id.startsWith('drop-stage:') && !id.startsWith('drop-cp:')
+    })
+    return closestCorners({ ...args, droppableContainers: boardContainers })
+  }, [])
+
+  const matchesStageSelection = useCallback((t: Task) => {
+    if (selectedCpId) return t.checkpoint_id === selectedCpId
+    if (selectedStageId) return t.milestone_id === selectedStageId
+    return true
+  }, [selectedStageId, selectedCpId])
+
+  const filtered = useMemo(() => {
+    const query = q.trim().toLowerCase()
+    return tasks.filter((t) =>
+      (!query || (t.title + ' ' + t.description).toLowerCase().includes(query)) &&
       (!assignee || (assignee === 'none' ? !t.assignee_id : t.assignee_id === assignee)) &&
-      (!milestone || t.milestone_id === milestone)),
-    [tasks, assignee, milestone],
-  )
+      (!priority || t.priority === priority) &&
+      (routeMode === 'highlight' || matchesStageSelection(t)),
+    )
+  }, [tasks, q, assignee, priority, routeMode, matchesStageSelection])
+
   const byCol = (id: string) => filtered.filter((t) => t.column_id === id).sort(byPos)
   const allInCol = (id: string) => tasks.filter((t) => t.column_id === id).sort(byPos)
-  const dragTask = tasks.find((t) => t.id === dragId)
+
+  const highlightMatch = useCallback((t: Task): 'match' | 'dim' | null => {
+    if (routeMode !== 'highlight' || (!selectedStageId && !selectedCpId)) return null
+    return matchesStageSelection(t) ? 'match' : 'dim'
+  }, [routeMode, selectedStageId, selectedCpId, matchesStageSelection])
 
   const newTaskDefaults = useMemo<Partial<Task>>(() => ({
+    milestone_id: selectedStageId ?? defaultMilestoneId(),
+    ...(selectedCpId ? { checkpoint_id: selectedCpId } : {}),
     ...(assignee && assignee !== 'none' ? { assignee_id: assignee } : {}),
-    ...(milestone ? { milestone_id: milestone } : {}),
-  }), [assignee, milestone])
+    ...(priority ? { priority } : {}),
+  }), [selectedStageId, selectedCpId, assignee, priority])
 
-  const commitOrder = (taskId: string, targetCol: string, orderedIds: string[], index: number, currentColTasks: Task[]) => {
+  const commitTaskOrder = (taskId: string, targetCol: string, orderedIds: string[], index: number, currentColTasks: Task[]) => {
     const byId = new Map(currentColTasks.map((t) => [t.id, t]))
     const before = orderedIds[index - 1] ? byId.get(orderedIds[index - 1]) : undefined
     const after = orderedIds[index + 1] ? byId.get(orderedIds[index + 1]) : undefined
@@ -89,9 +210,50 @@ export default function BoardPage() {
     setDragId(null)
     const { active, over } = e
     if (!over) return
-    const a = tasks.find((t) => t.id === active.id)
-    if (!a) return
+    const activeId = String(active.id)
     const overId = String(over.id)
+
+    // Reordering stages on the Roadmap
+    if (activeId.startsWith('stage:') && overId.startsWith('stage:')) {
+      const fromId = activeId.slice(6)
+      const toId = overId.slice(6)
+      if (fromId === toId) return
+      const from = stages.findIndex((s) => s.id === fromId)
+      const to = stages.findIndex((s) => s.id === toId)
+      if (from < 0 || to < 0) return
+      const moved = arrayMove(stages, from, to)
+      moved.forEach((s, i) => {
+        if (s.position !== i + 1) patch('milestones', s.id, { position: i + 1 })
+      })
+      return
+    }
+
+    const a = tasks.find((t) => t.id === activeId)
+    if (!a) return
+
+    // Dropping a task onto a Checkpoint pill on the Roadmap
+    if (overId.startsWith('drop-cp:')) {
+      const cpId = overId.slice(8)
+      const cp = checkpoints.find((c) => c.id === cpId)
+      if (cp) {
+        patch('tasks', a.id, { milestone_id: cp.milestone_id, checkpoint_id: cp.id })
+        toast(`Задача привязана к точке «${cp.title}»`)
+      }
+      return
+    }
+
+    // Dropping a task onto a Stage node on the Roadmap
+    if (overId.startsWith('drop-stage:')) {
+      const stageId = overId.slice(11)
+      const stage = milestones.find((m) => m.id === stageId)
+      if (stage && a.milestone_id !== stage.id) {
+        patch('tasks', a.id, { milestone_id: stage.id, checkpoint_id: null })
+        toast(`Задача перенесена в этап «${stage.title}»`)
+      }
+      return
+    }
+
+    // Moving a task inside or between Kanban columns
     let targetCol: string
     let full: Task[]
     let orderedIds: string[]
@@ -118,34 +280,120 @@ export default function BoardPage() {
         orderedIds = [...without.slice(0, index), a.id, ...without.slice(index)]
       }
     }
-    commitOrder(a.id, targetCol, orderedIds, index, full)
+    commitTaskOrder(a.id, targetCol, orderedIds, index, full)
   }
 
   return (
-    <>
-      <div className="page-head">
-        <h1>Доска</h1>
-        <button className={'filter-chip' + (assignee === me?.id ? ' on' : '')} onClick={() => setAssignee(assignee === me?.id ? '' : me!.id)}>Только мои</button>
-        <select className="select inline" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-          <option value="">Все исполнители</option>
-          <option value="none">Не назначен</option>
-          {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </select>
-        <select className="select inline" value={milestone} onChange={(e) => setMilestone(e.target.value)}>
-          <option value="">Все этапы</option>
-          {milestones.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-        </select>
-      </div>
-      <div className="page-body">
-        {cols.length === 0 ? <EmptyState>Нет колонок. Добавьте их в настройках.</EmptyState> : (
-          <DndContext sensors={sensors} collisionDetection={closestCorners} onDragStart={(e: DragStartEvent) => setDragId(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setDragId(null)}>
+    <DndContext
+      sensors={sensors}
+      collisionDetection={collisionDetection}
+      onDragStart={(e: DragStartEvent) => setDragId(String(e.active.id))}
+      onDragEnd={onDragEnd}
+      onDragCancel={() => setDragId(null)}
+    >
+      <div className="workspace">
+        <ProjectRoute
+          selectedStageId={selectedStageId}
+          selectedCpId={selectedCpId}
+          mode={routeMode}
+          isDraggingTask={isDraggingTask}
+          onSelectStage={(id) => { setSelectedStageId(id); setSelectedCpId(null) }}
+          onSelectCp={(stageId, cpId) => { setSelectedStageId(stageId); setSelectedCpId(cpId) }}
+          onModeChange={setRouteMode}
+          onAddStage={() => setEditingStage('new')}
+          onEditStage={(m) => setEditingStage(m)}
+        />
+
+        <div className="board-controls">
+          <div className="search">
+            <Search size={14} />
+            <input data-search className="input" placeholder="Поиск задач ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
+          </div>
+
+          <select
+            className="select inline"
+            value={selectedStageId ?? ''}
+            onChange={(e) => { setSelectedStageId(e.target.value || null); setSelectedCpId(null) }}
+          >
+            <option value="">Все этапы</option>
+            {stages.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+          </select>
+
+          <div className="avatar-filter" role="group" aria-label="Фильтр по исполнителю">
+            <button type="button" className={'filter-chip' + (!assignee ? ' on' : '')} onClick={() => setAssignee('')}>Все</button>
+            {profiles.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className={'avatar-pill' + (assignee === p.id ? ' on' : '')}
+                onClick={() => setAssignee(assignee === p.id ? '' : p.id)}
+                title={p.name}
+              >
+                <Avatar user={p} size={20} />
+                <span>{p.name}</span>
+              </button>
+            ))}
+            <button type="button" className={'filter-chip' + (assignee === 'none' ? ' on' : '')} onClick={() => setAssignee(assignee === 'none' ? '' : 'none')}>Без исп.</button>
+          </div>
+
+          <select className="select inline" value={priority} onChange={(e) => setPriority(e.target.value as '' | Priority)}>
+            <option value="">Любой приоритет</option>
+            {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+
+          <button
+            type="button"
+            className={'filter-chip' + (hideDone ? ' on' : '')}
+            style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            onClick={() => setHideDone((h) => !h)}
+          >
+            {hideDone ? <Eye size={13} /> : <EyeOff size={13} />}
+            {hideDone ? 'Показать готовые' : 'Скрыть готовые'}
+          </button>
+        </div>
+
+        <div className="board-wrap">
+          {cols.length === 0 ? (
+            <EmptyState>Нет колонок. Добавьте их в настройках.</EmptyState>
+          ) : (
             <div className="board">
-              {cols.map((c) => <Column key={c.id} col={c} tasks={byCol(c.id)} onOpen={open} defaults={newTaskDefaults} />)}
+              {cols.map((c, idx) => {
+                const colTasks = byCol(c.id)
+                return (
+                  <Column
+                    key={c.id}
+                    col={c}
+                    colIndex={idx}
+                    tasks={hideDone && c.is_done ? [] : colTasks}
+                    hiddenDoneCount={colTasks.length}
+                    hideDone={hideDone}
+                    onShowDone={() => setHideDone(false)}
+                    onOpen={open}
+                    defaults={newTaskDefaults}
+                    highlightMatch={highlightMatch}
+                  />
+                )
+              })}
             </div>
-            <DragOverlay>{dragTask ? <TaskCard task={dragTask} onOpen={() => {}} overlay /> : null}</DragOverlay>
-          </DndContext>
-        )}
+          )}
+        </div>
       </div>
-    </>
+
+      <DragOverlay>
+        {dragTask ? <TaskCard task={dragTask} onOpen={() => {}} overlay /> : null}
+        {dragStage ? (
+          <div className="stage-node overlay" style={{ ['--stage-color' as string]: dragStage.color }}>
+            <div className="stage-title">{dragStage.title}</div>
+          </div>
+        ) : null}
+      </DragOverlay>
+
+      {editingStage && (
+        <MilestoneModal
+          milestone={editingStage === 'new' ? null : editingStage}
+          onClose={() => setEditingStage(null)}
+        />
+      )}
+    </DndContext>
   )
 }

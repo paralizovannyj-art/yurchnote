@@ -1,4 +1,5 @@
 export type Priority = 'low' | 'medium' | 'high' | 'urgent'
+export type StageStatus = 'upcoming' | 'active' | 'done'
 
 export interface Profile { id: string; name: string; color: string; created_at: string }
 export interface Column { id: string; title: string; position: number; is_done: boolean }
@@ -6,12 +7,16 @@ export interface Label { id: string; name: string; color: string }
 export interface Milestone {
   id: string; title: string; description: string
   start_date: string | null; end_date: string | null
-  color: string; position: number; created_at: string
+  color: string; position: number; status: StageStatus; created_at: string
+}
+export interface Checkpoint {
+  id: string; milestone_id: string; title: string
+  target_date: string | null; done: boolean; position: number; created_at: string
 }
 export interface Task {
   id: string; title: string; description: string
-  column_id: string; milestone_id: string | null; assignee_id: string | null
-  priority: Priority; label_ids: string[]; due_date: string | null
+  column_id: string; milestone_id: string | null; checkpoint_id: string | null; assignee_id: string | null
+  priority: Priority; label_ids: string[]; related_ids: string[]; due_date: string | null
   position: number; created_by: string | null; created_at: string; updated_at: string
 }
 export interface Subtask { id: string; task_id: string; title: string; done: boolean; position: number }
@@ -26,13 +31,14 @@ export interface Tables {
   columns: Column
   labels: Label
   milestones: Milestone
+  checkpoints: Checkpoint
   tasks: Task
   subtasks: Subtask
   comments: Comment
   notes: Note
 }
 export type TableName = keyof Tables
-export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'tasks', 'subtasks', 'comments', 'notes']
+export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'notes']
 
 export type Snapshot = { [K in TableName]: Tables[K][] }
 

@@ -11,7 +11,7 @@ import type { Milestone } from '../../data/types'
 const PPD = 4 // pixels per day
 
 export default function RoadmapPage() {
-  const { milestones, tasks, columns, profiles } = useStore()
+  const { milestones, checkpoints, tasks, columns, profiles } = useStore()
   const { open } = useOpenTask()
   const [expanded, setExpanded] = useState<string | null>(null)
   const [editing, setEditing] = useState<Milestone | 'new' | null>(null)
@@ -51,12 +51,24 @@ export default function RoadmapPage() {
 
   const renderTasks = (m: Milestone) => {
     const { ts } = stats(m.id)
+    const cps = checkpoints.filter((c) => c.milestone_id === m.id).sort(byPos)
     return (
       <div className="rm-tasks" style={{ width: 'min(100%, 720px)' }}>
         <div className="edit-row" style={{ padding: '8px 0' }}>
           <span className="muted" style={{ flex: 1 }}>{m.description || (m.start_date && m.end_date ? `${fmtShort(m.start_date)} — ${fmtShort(m.end_date)}` : 'Даты не заданы')}</span>
           <button className="btn sm" onClick={() => setEditing(m)}><Pencil size={13} />Изменить</button>
         </div>
+        {cps.length > 0 && (
+          <div className="stage-cps" style={{ marginBottom: 8 }}>
+            {cps.map((cp) => (
+              <span key={cp.id} className={'cp-chip' + (cp.done ? ' done' : '')}>
+                <span>{cp.done ? '✓' : '◆'}</span>
+                <span className="cp-title">{cp.title}</span>
+                {cp.target_date && <span className="cp-date">{fmtShort(cp.target_date)}</span>}
+              </span>
+            ))}
+          </div>
+        )}
         {ts.length === 0 && <div className="muted">Нет задач в этом этапе</div>}
         {ts.map((t) => (
           <div key={t.id} className="rm-task" onClick={() => open(t.id)}>
@@ -72,7 +84,7 @@ export default function RoadmapPage() {
   return (
     <>
       <div className="page-head">
-        <h1>Дорожная карта</h1>
+        <h1>Таймлайн</h1>
         <button className="btn primary" onClick={() => setEditing('new')}><Plus size={15} />Этап</button>
       </div>
       <div className="page-body">

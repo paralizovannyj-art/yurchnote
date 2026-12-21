@@ -99,16 +99,24 @@ export const useStore = create<State>((set, get) => {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
       const prevSubs = table === 'tasks' ? get().subtasks.filter((x) => x.task_id === id) : []
       const prevComments = table === 'tasks' ? get().comments.filter((x) => x.task_id === id) : []
+      const prevCheckpoints = table === 'milestones' ? get().checkpoints.filter((c) => c.milestone_id === id) : []
+      const prevCpTaskIds = table === 'checkpoints' ? get().tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id) : []
       const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
       apply({ table, type: 'DELETE', row: { id } })
       if (table === 'tasks') {
         set((s) => ({
           subtasks: s.subtasks.filter((x) => x.task_id !== id),
           comments: s.comments.filter((x) => x.task_id !== id),
+          tasks: s.tasks.map((t) => (t.related_ids?.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t)),
         }))
-      } else if (table === 'milestones' && prevMilestoneTaskIds.length) {
+      } else if (table === 'milestones') {
         set((s) => ({
-          tasks: s.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null } : t)),
+          checkpoints: s.checkpoints.filter((c) => c.milestone_id !== id),
+          tasks: s.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null, checkpoint_id: null } : t)),
+        }))
+      } else if (table === 'checkpoints' && prevCpTaskIds.length) {
+        set((s) => ({
+          tasks: s.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t)),
         }))
       }
       api.remove(table, id).catch((err) => {
@@ -116,9 +124,16 @@ export const useStore = create<State>((set, get) => {
         if (prevSubs.length || prevComments.length) {
           set((s) => ({ subtasks: [...s.subtasks, ...prevSubs], comments: [...s.comments, ...prevComments] }))
         }
+        if (prevCheckpoints.length) {
+          set((s) => ({ checkpoints: [...s.checkpoints, ...prevCheckpoints] }))
+        }
         if (prevMilestoneTaskIds.length) {
           const ids = new Set(prevMilestoneTaskIds)
           set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, milestone_id: id } : t)) }))
+        }
+        if (prevCpTaskIds.length) {
+          const ids = new Set(prevCpTaskIds)
+          set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, checkpoint_id: id } : t)) }))
         }
         get().toast('Не удалось удалить: ' + err.message)
       })

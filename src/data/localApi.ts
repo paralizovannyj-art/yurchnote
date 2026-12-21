@@ -1,6 +1,6 @@
-import type { Api, Profile, Snapshot, TableName } from './types'
+import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
-const DB_KEY = 'planner-demo-db'
+const DB_KEY = 'planner-demo-db-v2'
 const USER_KEY = 'planner-demo-user'
 
 const iso = (offsetDays: number) => {
@@ -22,40 +22,49 @@ function seed(): Snapshot {
   const labels = [
     { id: 'l1', name: 'Геймплей', color: '#8b5cf6' },
     { id: 'l2', name: 'Арт', color: '#ec4899' },
-    { id: 'l3', name: 'Код', color: '#3b82f6' },
-    { id: 'l4', name: 'Звук', color: '#f59e0b' },
-    { id: 'l5', name: 'Баг', color: '#ef4444' },
+    { id: 'l3', name: 'Код', color: '#0a84ff' },
+    { id: 'l4', name: 'Звук', color: '#ff9f0a' },
+    { id: 'l5', name: 'Баг', color: '#ff453a' },
   ]
-  const milestones = [
-    { id: 'm1', title: 'Прототип', description: 'Играбельный прототип основной механики', start_date: iso(-30), end_date: iso(20), color: '#8b5cf6', position: 1, created_at: now() },
-    { id: 'm2', title: 'Вертикальный срез', description: 'Один полностью готовый уровень', start_date: iso(21), end_date: iso(90), color: '#3b82f6', position: 2, created_at: now() },
-    { id: 'm3', title: 'Альфа', description: '', start_date: iso(91), end_date: iso(180), color: '#14b8a6', position: 3, created_at: now() },
+  const milestones: Snapshot['milestones'] = [
+    { id: 'm1', title: 'Предпродакшн', description: 'Концепт, референсы и базовый диздок', start_date: iso(-45), end_date: iso(-15), color: '#8b5cf6', position: 1, status: 'done' as StageStatus, created_at: now() },
+    { id: 'm2', title: 'Прототип', description: 'Основная механика, управление и тестовый уровень', start_date: iso(-14), end_date: iso(25), color: '#0a84ff', position: 2, status: 'active' as StageStatus, created_at: now() },
+    { id: 'm3', title: 'Продакшн', description: 'Контент, уровни, арт, враги и саундтрек', start_date: iso(26), end_date: iso(110), color: '#14b8a6', position: 3, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm4', title: 'Полировка', description: 'Баланс, оптимизация, эффекты и фикс багов', start_date: iso(111), end_date: iso(150), color: '#ff9f0a', position: 4, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm5', title: 'Релиз', description: 'Страница в магазине, трейлер и запуск', start_date: iso(151), end_date: iso(175), color: '#ec4899', position: 5, status: 'upcoming' as StageStatus, created_at: now() },
   ]
-  type T = [string, string, string, string | null, string | null, string, string[], string | null]
+  const checkpoints: Snapshot['checkpoints'] = [
+    { id: 'cp1', milestone_id: 'm1', title: 'Диздок ядра', target_date: iso(-20), done: true, position: 1, created_at: now() },
+    { id: 'cp2', milestone_id: 'm2', title: 'Играбельный билд', target_date: iso(12), done: false, position: 1, created_at: now() },
+    { id: 'cp3', milestone_id: 'm2', title: 'Внутренний плейтест', target_date: iso(22), done: false, position: 2, created_at: now() },
+    { id: 'cp4', milestone_id: 'm3', title: 'Вертикальный срез', target_date: iso(65), done: false, position: 1, created_at: now() },
+    { id: 'cp5', milestone_id: 'm5', title: 'Демо в Steam', target_date: iso(165), done: false, position: 1, created_at: now() },
+  ]
+  type T = [string, string, string, string, string | null, string | null, string, string[], string[], string | null]
   const tdata: T[] = [
-    ['Управление персонажем', 'Бег, прыжок, рывок. Настроить ощущение от управления.', 'c3', 'm1', 'u1', 'high', ['l1', 'l3'], iso(5)],
-    ['Скетчи главного героя', 'Три варианта силуэта.', 'c3', 'm1', 'u2', 'medium', ['l2'], iso(3)],
-    ['Система здоровья', '', 'c2', 'm1', 'u3', 'medium', ['l3'], iso(10)],
-    ['Меню паузы', '', 'c2', 'm1', 'u1', 'low', ['l3'], null],
-    ['Персонаж проваливается сквозь пол', 'Воспроизводится на втором уровне.', 'c2', 'm1', 'u3', 'urgent', ['l5'], iso(-1)],
-    ['Саундтрек главной темы', 'Референсы в заметках.', 'c1', 'm2', 'u2', 'low', ['l4'], null],
-    ['Идея: механика времени', 'Замедление времени при прицеливании.', 'c1', null, null, 'medium', ['l1'], null],
-    ['Настроить камеру', '', 'c4', 'm1', 'u1', 'medium', ['l3'], iso(1)],
-    ['Структура проекта в репозитории', '', 'c5', 'm1', 'u3', 'medium', ['l3'], iso(-10)],
-    ['Выбрать игровой движок', '', 'c5', 'm1', 'u1', 'high', [], iso(-25)],
+    ['Выбрать игровой движок', '', 'c5', 'm1', 'cp1', 'u1', 'high', ['l3'], [], iso(-35)],
+    ['Структура проекта в репозитории', '', 'c5', 'm1', 'cp1', 'u3', 'medium', ['l3'], [], iso(-20)],
+    ['Управление персонажем', 'Бег, прыжок, рывок. Настроить ощущение от управления.', 'c3', 'm2', 'cp2', 'u1', 'high', ['l1', 'l3'], ['t4', 't6'], iso(5)],
+    ['Скетчи главного героя', 'Три варианта силуэта.', 'c3', 'm2', 'cp2', 'u2', 'medium', ['l2'], ['t3'], iso(3)],
+    ['Система здоровья', '', 'c2', 'm2', 'cp3', 'u3', 'medium', ['l3'], [], iso(10)],
+    ['Персонаж проваливается сквозь пол', 'Воспроизводится на втором уровне.', 'c2', 'm2', 'cp2', 'u3', 'urgent', ['l5'], ['t3'], iso(-1)],
+    ['Настроить камеру', '', 'c4', 'm2', 'cp3', 'u1', 'medium', ['l3'], [], iso(1)],
+    ['Саундтрек главной темы', 'Референсы в заметках.', 'c1', 'm3', 'cp4', 'u2', 'low', ['l4'], [], null],
+    ['Идея: механика времени', 'Замедление времени при прицеливании.', 'c1', 'm3', null, null, 'medium', ['l1'], [], null],
+    ['Меню паузы и настройки звука', '', 'c2', 'm4', null, 'u1', 'low', ['l3'], [], null],
   ]
-  const tasks = tdata.map(([title, description, column_id, milestone_id, assignee_id, priority, label_ids, due_date], i) => ({
-    id: `t${i + 1}`, title, description, column_id, milestone_id, assignee_id,
-    priority: priority as 'low', label_ids, due_date, position: i + 1,
+  const tasks = tdata.map(([title, description, column_id, milestone_id, checkpoint_id, assignee_id, priority, label_ids, related_ids, due_date], i) => ({
+    id: `t${i + 1}`, title, description, column_id, milestone_id, checkpoint_id, assignee_id,
+    priority: priority as 'low', label_ids, related_ids, due_date, position: i + 1,
     created_by: 'u1', created_at: now(), updated_at: now(),
   }))
   const subtasks = [
-    { id: 's1', task_id: 't1', title: 'Бег и прыжок', done: true, position: 1 },
-    { id: 's2', task_id: 't1', title: 'Рывок', done: false, position: 2 },
-    { id: 's3', task_id: 't1', title: 'Койот-тайм', done: false, position: 3 },
+    { id: 's1', task_id: 't3', title: 'Бег и прыжок', done: true, position: 1 },
+    { id: 's2', task_id: 't3', title: 'Рывок', done: false, position: 2 },
+    { id: 's3', task_id: 't3', title: 'Койот-тайм', done: false, position: 3 },
   ]
   const comments = [
-    { id: 'k1', task_id: 't1', author_id: 'u2', body: 'Прыжок пока слишком «плавающий», надо усилить гравитацию.', created_at: now() },
+    { id: 'k1', task_id: 't3', author_id: 'u2', body: 'Прыжок пока слишком «плавающий», надо усилить гравитацию.', created_at: now() },
   ]
   const notes = [
     {
@@ -67,7 +76,7 @@ function seed(): Snapshot {
       content: '- Celeste\n- Super Meat Boy\n- Hollow Knight (атмосфера)\n',
     },
   ]
-  return { profiles: users, columns: cols, labels, milestones, tasks, subtasks, comments, notes }
+  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, notes }
 }
 
 function load(): Snapshot {
@@ -116,8 +125,13 @@ export function createLocalApi(): Api {
       if (table === 'tasks') {
         db.subtasks = db.subtasks.filter((s) => s.task_id !== id)
         db.comments = db.comments.filter((c) => c.task_id !== id)
+        db.tasks = db.tasks.map((t) => (t.related_ids.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t))
       } else if (table === 'milestones') {
-        db.tasks = db.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null } : t))
+        const cpIds = new Set(db.checkpoints.filter((c) => c.milestone_id === id).map((c) => c.id))
+        db.checkpoints = db.checkpoints.filter((c) => c.milestone_id !== id)
+        db.tasks = db.tasks.map((t) => (t.milestone_id === id || (t.checkpoint_id && cpIds.has(t.checkpoint_id)) ? { ...t, milestone_id: t.milestone_id === id ? null : t.milestone_id, checkpoint_id: null } : t))
+      } else if (table === 'checkpoints') {
+        db.tasks = db.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t))
       }
       save(db)
     },

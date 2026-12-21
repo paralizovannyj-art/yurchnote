@@ -1,20 +1,59 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Trash2, X } from 'lucide-react'
+import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import { GripVertical, Link2, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, prio, useOpenTask } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
-import type { Priority, Task } from '../../data/types'
+import type { Priority, Subtask, Task } from '../../data/types'
 
-function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
-  const { columns, profiles, labels, milestones, subtasks, comments, me, add, patch, del } = useStore()
+function SortableSubtask({
+  sub,
+  onToggle,
+  onRename,
+  onDelete,
+}: {
+  sub: Subtask
+  onToggle: () => void
+  onRename: (title: string) => void
+  onDelete: () => void
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: sub.id })
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 }}
+      className={'sub' + (sub.done ? ' done' : '')}
+    >
+      <button type="button" className="icon-btn sm sub-drag" title="Перетащить подзадачу" {...attributes} {...listeners}>
+        <GripVertical size={13} />
+      </button>
+      <input type="checkbox" checked={sub.done} onChange={onToggle} />
+      <input
+        key={sub.id + ':' + sub.title}
+        className="t"
+        defaultValue={sub.title}
+        onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== sub.title && onRename(e.target.value.trim())}
+      />
+      <button type="button" className="icon-btn" onClick={onDelete} title="Удалить подзадачу"><Trash2 size={14} /></button>
+    </div>
+  )
+}
+
+function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void; onOpenOther: (id: string) => void }) {
+  const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, me, add, patch, del } = useStore()
   const [title, setTitle] = useState(task.title)
   const [desc, setDesc] = useState(task.description)
   const [preview, setPreview] = useState(!!task.description)
   const [newSub, setNewSub] = useState('')
   const [comment, setComment] = useState('')
+  const [linking, setLinking] = useState(false)
+  const [linkQuery, setLinkQuery] = useState('')
   const [confirm, setConfirm] = useState(false)
 
+  const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const titleRef = useRef<HTMLInputElement>(null)
   const descRef = useRef<HTMLTextAreaElement>(null)
   const deletedRef = useRef(false)
@@ -64,22 +103,61 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
   const set = (p: Partial<Task>) => patch('tasks', task.id, p)
   const commitTitle = () => { const t = title.trim(); if (t && t !== task.title) set({ title: t }); else setTitle(task.title) }
 
+  const stages = [...milestones].sort(byPos)
+  const stageCheckpoints = checkpoints.filter((c) => c.milestone_id === task.milestone_id).sort(byPos)
   const subs = subtasks.filter((s) => s.task_id === task.id).sort(byPos)
   const done = subs.filter((s) => s.done).length
   const cs = comments.filter((c) => c.task_id === task.id).sort((a, b) => a.created_at.localeCompare(b.created_at))
+
+  const relatedIds = task.related_ids ?? []
+  const relatedTasks = tasks.filter((t) => relatedIds.includes(t.id))
+  const linkCandidates = tasks.filter(
+    (t) => t.id !== task.id && !relatedIds.includes(t.id) &&
+      (!linkQuery.trim() || t.title.toLowerCase().includes(linkQuery.trim().toLowerCase())),
+  )
+
+  const linkTask = (other: Task) => {
+    set({ related_ids: [...relatedIds, other.id] })
+    const otherRels = other.related_ids ?? []
+    if (!otherRels.includes(task.id)) patch('tasks', other.id, { related_ids: [...otherRels, task.id] })
+    setLinking(false)
+    setLinkQuery('')
+  }
+
+  const unlinkTask = (other: Task) => {
+    set({ related_ids: relatedIds.filter((id) => id !== other.id) })
+    const otherRels = other.related_ids ?? []
+    if (otherRels.includes(task.id)) patch('tasks', other.id, { related_ids: otherRels.filter((id) => id !== task.id) })
+  }
 
   const addSub = () => {
     if (!newSub.trim()) return
     add('subtasks', { id: uid(), task_id: task.id, title: newSub.trim(), done: false, position: subs.length ? subs[subs.length - 1].position + 1 : 1 })
     setNewSub('')
   }
+
+  const onSubDragEnd = (e: DragEndEvent) => {
+    const { active, over } = e
+    if (!over || active.id === over.id) return
+    const from = subs.findIndex((s) => s.id === active.id)
+    const to = subs.findIndex((s) => s.id === over.id)
+    if (from < 0 || to < 0) return
+    const reordered = arrayMove(subs, from, to)
+    reordered.forEach((s, i) => {
+      if (s.position !== i + 1) patch('subtasks', s.id, { position: i + 1 })
+    })
+  }
+
   const addComment = () => {
     if (!comment.trim()) return
     add('comments', { id: uid(), task_id: task.id, author_id: me?.id ?? null, body: comment.trim(), created_at: new Date().toISOString() })
     setComment('')
   }
+
   const toggleLabel = (id: string) =>
     set({ label_ids: task.label_ids.includes(id) ? task.label_ids.filter((x) => x !== id) : [...task.label_ids, id] })
+
+  const doneCols = new Set(columns.filter((c) => c.is_done).map((c) => c.id))
 
   return (
     <Drawer onClose={onClose}>
@@ -93,6 +171,25 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
           <select className="select" value={task.column_id} onChange={(e) => set({ column_id: e.target.value })}>
             {[...columns].sort(byPos).map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
           </select></div>
+        <div className="prop"><label>Этап</label>
+          <select
+            className="select"
+            value={task.milestone_id ?? ''}
+            onChange={(e) => set({ milestone_id: e.target.value || null, checkpoint_id: null })}
+          >
+            {stages.length === 0 && <option value="">Нет этапов</option>}
+            {stages.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
+          </select></div>
+        <div className="prop"><label>Точка</label>
+          <select
+            className="select"
+            value={task.checkpoint_id ?? ''}
+            onChange={(e) => set({ checkpoint_id: e.target.value || null })}
+            disabled={stageCheckpoints.length === 0}
+          >
+            <option value="">{stageCheckpoints.length === 0 ? 'В этапе нет контрольных точек' : 'Не привязана'}</option>
+            {stageCheckpoints.map((cp) => <option key={cp.id} value={cp.id}>◆ {cp.title}</option>)}
+          </select></div>
         <div className="prop"><label>Исполнитель</label>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <Avatar user={profiles.find((p) => p.id === task.assignee_id)} />
@@ -104,17 +201,12 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
           <select className="select" value={task.priority} onChange={(e) => set({ priority: e.target.value as Priority })}>
             {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select></div>
-        <div className="prop"><label>Этап</label>
-          <select className="select" value={task.milestone_id ?? ''} onChange={(e) => set({ milestone_id: e.target.value || null })}>
-            <option value="">Без этапа</option>
-            {milestones.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}
-          </select></div>
-        <div className="prop"><label>Срок</label>
+        <div className="prop"><label>Дедлайн</label>
           <div style={{ display: 'flex', gap: 6 }}>
             <input type="date" className="input" value={task.due_date ?? ''} onChange={(e) => set({ due_date: e.target.value || null })} />
             {task.due_date && <button className="icon-btn" onClick={() => set({ due_date: null })} title="Убрать срок"><X size={15} /></button>}
           </div></div>
-        <div className="prop" style={{ alignItems: 'start', paddingTop: 4 }}><label>Метки</label>
+        <div className="prop" style={{ alignItems: 'start', paddingTop: 4 }}><label>Теги</label>
           <div className="label-picker">
             {labels.length === 0 && <span className="muted">Добавьте метки в настройках</span>}
             {labels.map((l) => (
@@ -130,23 +222,78 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
         </div>
         {preview
           ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <MarkdownView>{desc}</MarkdownView> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
-          : <textarea ref={descRef} className="input" rows={6} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
+          : <textarea ref={descRef} className="input" rows={5} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
       </div>
 
       <div className="field">
         <label>Подзадачи {subs.length > 0 && `· ${done}/${subs.length}`}</label>
         {subs.length > 0 && <div className="progress"><div style={{ width: (done / subs.length) * 100 + '%' }} /></div>}
-        {subs.map((s) => (
-          <div key={s.id} className={'sub' + (s.done ? ' done' : '')}>
-            <input type="checkbox" checked={s.done} onChange={() => patch('subtasks', s.id, { done: !s.done })} />
-            <input key={s.id + ':' + s.title} className="t" defaultValue={s.title} onBlur={(e) => e.target.value.trim() && e.target.value !== s.title && patch('subtasks', s.id, { title: e.target.value.trim() })} />
-            <button className="icon-btn" onClick={() => del('subtasks', s.id)} title="Удалить подзадачу"><Trash2 size={14} /></button>
-          </div>
-        ))}
+        <DndContext sensors={subSensors} collisionDetection={closestCenter} onDragEnd={onSubDragEnd}>
+          <SortableContext items={subs.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+            {subs.map((s) => (
+              <SortableSubtask
+                key={s.id}
+                sub={s}
+                onToggle={() => patch('subtasks', s.id, { done: !s.done })}
+                onRename={(t) => patch('subtasks', s.id, { title: t })}
+                onDelete={() => del('subtasks', s.id)}
+              />
+            ))}
+          </SortableContext>
+        </DndContext>
         <div style={{ display: 'flex', gap: 6 }}>
           <input className="input" placeholder="Новая подзадача, Enter" value={newSub} onChange={(e) => setNewSub(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addSub()} />
           <button className="icon-btn" onClick={addSub} title="Добавить подзадачу"><Plus size={16} /></button>
         </div>
+      </div>
+
+      <div className="field">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <label>Связанные задачи {relatedTasks.length > 0 && `· ${relatedTasks.length}`}</label>
+          <button type="button" className="btn sm" onClick={() => setLinking((v) => !v)}><Link2 size={12} />Связать</button>
+        </div>
+        {relatedTasks.map((rt) => {
+          const st = milestones.find((m) => m.id === rt.milestone_id)
+          const isDone = doneCols.has(rt.column_id)
+          return (
+            <div key={rt.id} className="rel-task">
+              <span className="dot" style={{ background: prio(rt.priority).color }} />
+              <button
+                type="button"
+                className="rel-title"
+                style={isDone ? { textDecoration: 'line-through', color: 'var(--muted)' } : undefined}
+                onClick={() => onOpenOther(rt.id)}
+              >
+                {rt.title}
+              </button>
+              {st && <span className="rel-stage"><span className="dot" style={{ background: st.color }} />{st.title}</span>}
+              <button type="button" className="icon-btn sm" onClick={() => unlinkTask(rt)} title="Убрать связь"><X size={13} /></button>
+            </div>
+          )
+        })}
+        {linking && (
+          <div className="rel-picker">
+            <input
+              className="input"
+              autoFocus
+              placeholder="Поиск задачи для связи…"
+              value={linkQuery}
+              onChange={(e) => setLinkQuery(e.target.value)}
+            />
+            <div className="rel-list">
+              {linkCandidates.length === 0 ? (
+                <div className="muted" style={{ padding: 6, fontSize: 12 }}>Подходящих задач нет</div>
+              ) : (
+                linkCandidates.slice(0, 6).map((c) => (
+                  <button key={c.id} type="button" className="rel-opt" onClick={() => linkTask(c)}>
+                    <span className="dot" style={{ background: prio(c.priority).color }} />
+                    <span>{c.title}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       <div className="field">
@@ -177,8 +324,8 @@ function Inner({ task, onClose }: { task: Task; onClose: () => void }) {
 }
 
 export default function TaskDrawer() {
-  const { openId, close } = useOpenTask()
+  const { openId, open, close } = useOpenTask()
   const task = useStore((s) => s.tasks.find((t) => t.id === openId))
   if (!openId || !task) return null
-  return <Inner key={task.id} task={task} onClose={close} />
+  return <Inner key={task.id} task={task} onClose={close} onOpenOther={open} />
 }

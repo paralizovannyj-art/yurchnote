@@ -43,6 +43,17 @@ create table public.milestones (
   end_date date,
   color text not null default '#8b5cf6',
   position double precision not null default 0,
+  status text not null default 'upcoming' check (status in ('upcoming', 'active', 'done')),
+  created_at timestamptz not null default now()
+);
+
+create table public.checkpoints (
+  id uuid primary key default gen_random_uuid(),
+  milestone_id uuid not null references public.milestones(id) on delete cascade,
+  title text not null,
+  target_date date,
+  done boolean not null default false,
+  position double precision not null default 0,
   created_at timestamptz not null default now()
 );
 
@@ -52,9 +63,11 @@ create table public.tasks (
   description text not null default '',
   column_id uuid not null references public.columns(id),
   milestone_id uuid references public.milestones(id) on delete set null,
+  checkpoint_id uuid references public.checkpoints(id) on delete set null,
   assignee_id uuid references public.profiles(id) on delete set null,
   priority text not null default 'medium' check (priority in ('low','medium','high','urgent')),
   label_ids uuid[] not null default '{}',
+  related_ids uuid[] not null default '{}',
   due_date date,
   position double precision not null default 0,
   created_by uuid references public.profiles(id) on delete set null,
@@ -103,7 +116,7 @@ revoke all on all tables in schema public from public, anon, authenticated;
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','columns','labels','milestones','tasks','subtasks','comments','notes'] loop
+  foreach t in array array['profiles','columns','labels','milestones','checkpoints','tasks','subtasks','comments','notes'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('create policy "team_all" on public.%I for all to authenticated using (true) with check (true)', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated, service_role', t);
@@ -117,8 +130,10 @@ revoke all on function public.set_updated_at() from public, anon;
 grant execute on function public.set_updated_at() to authenticated, service_role, postgres;
 
 -- Индексы внешних ключей
+create index if not exists checkpoints_milestone_id_idx on public.checkpoints (milestone_id);
 create index if not exists tasks_column_id_idx on public.tasks (column_id);
 create index if not exists tasks_milestone_id_idx on public.tasks (milestone_id);
+create index if not exists tasks_checkpoint_id_idx on public.tasks (checkpoint_id);
 create index if not exists tasks_assignee_id_idx on public.tasks (assignee_id);
 create index if not exists tasks_created_by_idx on public.tasks (created_by);
 create index if not exists subtasks_task_id_idx on public.subtasks (task_id);

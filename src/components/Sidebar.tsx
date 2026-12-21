@@ -8,7 +8,7 @@ import { useTheme } from '../lib/theme'
 const links = [
   { to: '/', label: 'Доска', icon: Kanban, end: true },
   { to: '/list', label: 'Список', icon: List },
-  { to: '/roadmap', label: 'Дорожная карта', icon: Map },
+  { to: '/roadmap', label: 'Таймлайн', icon: Map },
   { to: '/notes', label: 'Заметки', icon: NotebookText },
 ]
 
