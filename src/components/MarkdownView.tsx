@@ -127,7 +127,7 @@ function TaskRefChip({ raw }: { raw: string }) {
         e.preventDefault()
         e.stopPropagation()
         const t = createTask(display)
-        if (t) open(t.id)
+        if (t) open(t.id, true)
       }}
     >
       <Plus size={11} />

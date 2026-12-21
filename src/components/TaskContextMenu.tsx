@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  Check, CheckCircle2, ChevronRight, Copy, ExternalLink, Flag, Layers, RotateCcw, Trash2, UserCheck, UserMinus,
+  Check, CheckCircle2, ChevronRight, Copy, Eye, Flag, Layers, Pencil, RotateCcw, Trash2, UserCheck, UserMinus,
 } from 'lucide-react'
 import { useStore, byPos } from '../store'
 import { Avatar, PRIORITIES, useEsc, useOpenTask } from './ui'
@@ -268,9 +268,14 @@ function MenuInner({ task, x, y, onClose }: { task: Task; x: number; y: number; 
         <span>Дублировать</span>
       </button>
 
-      <button type="button" className="ctx-item" role="menuitem" onClick={() => { open(task.id); onClose() }}>
-        <ExternalLink size={14} />
-        <span>Открыть подробности…</span>
+      <button type="button" className="ctx-item" role="menuitem" onClick={() => { open(task.id, false); onClose() }}>
+        <Eye size={14} />
+        <span>Открыть задачу</span>
+      </button>
+
+      <button type="button" className="ctx-item" role="menuitem" onClick={() => { open(task.id, true); onClose() }}>
+        <Pencil size={14} />
+        <span>Редактировать…</span>
       </button>
 
       <div className="ctx-sep" />

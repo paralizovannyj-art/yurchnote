@@ -123,7 +123,22 @@ export function useOpenTask() {
   const [params, setParams] = useSearchParams()
   return {
     openId: params.get('task'),
-    open: (id: string) => setParams((p) => { p.set('task', id); return p }),
-    close: () => setParams((p) => { p.delete('task'); return p }),
+    initialEdit: params.get('edit') === '1',
+    open: (id: string, edit = false) => setParams((p) => {
+      p.set('task', id)
+      if (edit) p.set('edit', '1')
+      else p.delete('edit')
+      return p
+    }),
+    setEditParam: (edit: boolean) => setParams((p) => {
+      if (edit) p.set('edit', '1')
+      else p.delete('edit')
+      return p
+    }),
+    close: () => setParams((p) => {
+      p.delete('task')
+      p.delete('edit')
+      return p
+    }),
   }
 }

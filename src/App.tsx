@@ -29,7 +29,7 @@ export default function App() {
       if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {
         e.preventDefault()
         const t = createTask('Новая задача')
-        if (t) open(t.id)
+        if (t) open(t.id, true)
       } else if (e.key === '/' || e.code === 'Slash') {
         const s = document.querySelector<HTMLInputElement>('[data-search]')
         if (s) { e.preventDefault(); s.focus() }
