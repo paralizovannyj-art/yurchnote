@@ -1,23 +1,50 @@
-import { useEffect, useState } from 'react'
-import { ExternalLink, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { ChevronLeft, ChevronRight, ExternalLink, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { mediaKindFromSrc } from '../lib/media'
 import { useEsc } from './ui'
 
-interface LightboxPayload {
+export interface LightboxSlide {
   src: string
   alt?: string
 }
 
-const EVENT_NAME = 'open-image-lightbox'
-
-export function openLightbox(src: string, alt?: string) {
-  window.dispatchEvent(new CustomEvent<LightboxPayload>(EVENT_NAME, { detail: { src, alt } }))
+interface LightboxPayload {
+  slides: LightboxSlide[]
+  index: number
 }
 
-function LightboxInner({ item, onClose }: { item: LightboxPayload; onClose: () => void }) {
+const EVENT_NAME = 'open-image-lightbox'
+
+export function openLightbox(src: string, alt?: string, gallery?: LightboxSlide[], startIndex?: number) {
+  const slides = gallery && gallery.length > 0 ? gallery : [{ src, alt }]
+  const index = startIndex !== undefined && startIndex >= 0 && startIndex < slides.length ? startIndex : 0
+  window.dispatchEvent(new CustomEvent<LightboxPayload>(EVENT_NAME, { detail: { slides, index } }))
+}
+
+function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose: () => void }) {
+  const [index, setIndex] = useState(payload.index)
   const [zoomed, setZoomed] = useState(false)
-  const isVideo = mediaKindFromSrc(item.src) === 'video'
   useEsc(onClose)
+
+  const total = payload.slides.length
+  const item = payload.slides[Math.min(index, total - 1)] ?? payload.slides[0]
+  const isVideo = mediaKindFromSrc(item.src) === 'video'
+
+  const step = useCallback((dir: -1 | 1) => {
+    if (total <= 1) return
+    setZoomed(false)
+    setIndex((i) => (i + dir + total) % total)
+  }, [total])
+
+  useEffect(() => {
+    if (total <= 1) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1) }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); step(1) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [total, step])
 
   return (
     <div
@@ -27,6 +54,7 @@ function LightboxInner({ item, onClose }: { item: LightboxPayload; onClose: () =
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
       <div className="lightbox-bar glass">
+        {total > 1 && <span className="lightbox-counter">{index + 1} / {total}</span>}
         <span className="lightbox-caption">{item.alt || (isVideo ? 'Видеоклип' : 'Изображение')}</span>
         {!isVideo && (
           <button
@@ -54,12 +82,36 @@ function LightboxInner({ item, onClose }: { item: LightboxPayload; onClose: () =
         </button>
       </div>
 
+      {total > 1 && (
+        <>
+          <button
+            type="button"
+            className="lightbox-nav prev glass"
+            onClick={(e) => { e.stopPropagation(); step(-1) }}
+            title="Предыдущий (←)"
+            aria-label="Предыдущий"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            type="button"
+            className="lightbox-nav next glass"
+            onClick={(e) => { e.stopPropagation(); step(1) }}
+            title="Следующий (→)"
+            aria-label="Следующий"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
       <div
         className={'lightbox-stage' + (!isVideo && zoomed ? ' zoomed' : '')}
         onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       >
         {isVideo ? (
           <video
+            key={item.src}
             src={item.src}
             className="lightbox-video"
             controls
@@ -69,6 +121,7 @@ function LightboxInner({ item, onClose }: { item: LightboxPayload; onClose: () =
           />
         ) : (
           <img
+            key={item.src}
             src={item.src}
             alt={item.alt || ''}
             className={'lightbox-img' + (zoomed ? ' zoomed' : '')}
@@ -81,14 +134,20 @@ function LightboxInner({ item, onClose }: { item: LightboxPayload; onClose: () =
 }
 
 export function ImageLightbox() {
-  const [item, setItem] = useState<LightboxPayload | null>(null)
+  const [payload, setPayload] = useState<LightboxPayload | null>(null)
 
   useEffect(() => {
-    const h = (e: Event) => setItem((e as CustomEvent<LightboxPayload>).detail)
+    const h = (e: Event) => setPayload((e as CustomEvent<LightboxPayload>).detail)
     window.addEventListener(EVENT_NAME, h)
     return () => window.removeEventListener(EVENT_NAME, h)
   }, [])
 
-  if (!item) return null
-  return <LightboxInner item={item} onClose={() => setItem(null)} />
+  if (!payload || payload.slides.length === 0) return null
+  return (
+    <LightboxInner
+      key={`${payload.index}-${payload.slides[payload.index]?.src ?? ''}`}
+      payload={payload}
+      onClose={() => setPayload(null)}
+    />
+  )
 }

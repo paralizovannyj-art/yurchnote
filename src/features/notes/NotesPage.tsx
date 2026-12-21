@@ -9,7 +9,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy,
-  FolderPlus, GripVertical, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal,
+  FolderPlus, GripVertical, LayoutGrid, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal,
   PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plus, Search, Trash2,
 } from 'lucide-react'
 import { useStore, byPos } from '../../store'
@@ -19,7 +19,9 @@ import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../..
 import { posBetween, uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
+import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } from '../../lib/moodboard'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
+import MoodboardView from './MoodboardView'
 import type { Note, NoteFolder } from '../../data/types'
 
 const byNotePos = (a: Note, b: Note) =>
@@ -66,6 +68,7 @@ function SortableNoteItem({
       <span className="note-grip" aria-hidden><GripVertical size={11} /></span>
       <span>{note.icon}</span>
       <span className="nt">{note.title}</span>
+      {isMoodboardContent(note.content) && <span className="note-mb-badge" title="Мудборд"><LayoutGrid size={11} /></span>}
       {showPin && <Pin size={12} className="note-pin-ic" />}
       {(canMoveUp || canMoveDown) && onMove && (
         <div className="note-move-btns" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
@@ -228,6 +231,7 @@ function SidebarContextMenu({
   allCollapsed,
   onClose,
   onCreateNoteInFolder,
+  onCreateMoodboardInFolder,
   onEditFolder,
   onMoveFolder,
   onMoveNote,
@@ -242,6 +246,7 @@ function SidebarContextMenu({
   allCollapsed: boolean
   onClose: () => void
   onCreateNoteInFolder: (folderId: string) => void
+  onCreateMoodboardInFolder: (folderId: string) => void
   onEditFolder: (folder: NoteFolder) => void
   onMoveFolder: (folderId: string, dir: -1 | 1) => void
   onMoveNote: (noteId: string, dir: -1 | 1) => void
@@ -292,6 +297,9 @@ function SidebarContextMenu({
       <div ref={ref} className="ctx-menu glass" role="menu" style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
         <button type="button" className="ctx-item" role="menuitem" onClick={() => { onCreateNoteInFolder(folder.id); onClose() }}>
           <Plus size={14} /><span>Новая заметка в папке</span>
+        </button>
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onCreateMoodboardInFolder(folder.id); onClose() }}>
+          <LayoutGrid size={14} /><span>Новый мудборд в папке</span>
         </button>
         <button type="button" className="ctx-item" role="menuitem" onClick={() => { onEditFolder(folder); onClose() }}>
           <Pencil size={14} /><span>Изменить папку…</span>
@@ -474,6 +482,7 @@ function Editor({
 
   const who = profiles.find((p) => p.id === note.updated_by)
   const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
+  const isMoodboard = isMoodboardContent(content)
 
   return (
     <div className="note-editor gdd-shell">
@@ -512,13 +521,13 @@ function Editor({
 
           <span className="gdd-status muted">
             {uploading
-              ? 'Загрузка фото…'
+              ? 'Загрузка файлов…'
               : `Сохранено · ${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`}
           </span>
         </div>
 
         <div className="gdd-topbar-right">
-          {headings.length >= 2 && (
+          {!isMoodboard && headings.length >= 2 && (
             <button
               type="button"
               className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
@@ -565,7 +574,7 @@ function Editor({
 
       <div className="gdd-body-wrap">
         <div className="gdd-canvas">
-          <div className={'gdd-page' + (wide ? ' wide' : '')}>
+          <div className={'gdd-page' + (isMoodboard ? ' moodboard' : '') + (wide ? ' wide' : '')}>
             <div className="gdd-hero">
               <div className="gdd-icon-wrap">
                 <button
@@ -607,51 +616,77 @@ function Editor({
               )}
             </div>
 
-            {!locked && !content.trim() && (
-              <div className="template-bar">
-                <span className="template-bar-label">Шаблон:</span>
-                {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
-                  <button
-                    key={tpl.id}
-                    type="button"
-                    className="template-chip"
-                    onClick={() => {
-                      setContent(tpl.noteBody)
-                      editorApiRef.current?.setMarkdown(tpl.noteBody)
-                      setIcon(tpl.icon)
-                      if (!title.trim() || title.trim() === 'Без названия') {
-                        setTitle(tpl.defaultNoteTitle)
-                        setTimeout(() => {
-                          const input = titleRef.current
-                          if (input) {
-                            input.focus()
-                            input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
+            {isMoodboard ? (
+              <MoodboardView
+                content={content}
+                onChange={setContent}
+                onUploadingChange={setUploading}
+                locked={locked}
+              />
+            ) : (
+              <>
+                {!locked && !content.trim() && (
+                  <div className="template-bar">
+                    <span className="template-bar-label">Шаблон:</span>
+                    {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className="template-chip"
+                        onClick={() => {
+                          setContent(tpl.noteBody)
+                          editorApiRef.current?.setMarkdown(tpl.noteBody)
+                          setIcon(tpl.icon)
+                          if (!title.trim() || title.trim() === 'Без названия') {
+                            setTitle(tpl.defaultNoteTitle)
+                            setTimeout(() => {
+                              const input = titleRef.current
+                              if (input) {
+                                input.focus()
+                                input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
+                              }
+                            }, 0)
                           }
-                        }, 0)
-                      }
-                    }}
-                  >
-                    <span>{tpl.icon}</span>
-                    <span>{tpl.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+                        }}
+                      >
+                        <span>{tpl.icon}</span>
+                        <span>{tpl.label}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="template-chip"
+                      onClick={() => {
+                        setContent(createEmptyMoodboardContent())
+                        setIcon('🖼️')
+                        if (!title.trim() || title.trim() === 'Без названия') {
+                          setTitle('Новый мудборд')
+                          setTimeout(() => { titleRef.current?.focus(); titleRef.current?.select() }, 0)
+                        }
+                      }}
+                    >
+                      <span>🖼️</span>
+                      <span>Мудборд</span>
+                    </button>
+                  </div>
+                )}
 
-            <LazyRichDocEditor
-              value={content}
-              onChange={setContent}
-              onUploadingChange={setUploading}
-              onHeadingsChange={setHeadings}
-              editable={!locked}
-              variant="document"
-              placeholder="Начните писать диздок… Введите «/» для блоков, «[[» для ссылки на задачу, или вставьте фото, видео и звук (Ctrl+V / перетаскиванием)"
-              editorApiRef={editorApiRef}
-            />
+                <LazyRichDocEditor
+                  value={content}
+                  onChange={setContent}
+                  onUploadingChange={setUploading}
+                  onHeadingsChange={setHeadings}
+                  editable={!locked}
+                  variant="document"
+                  placeholder="Начните писать диздок… Введите «/» для блоков, «[[» для ссылки на задачу, или вставьте фото, видео и звук (Ctrl+V / перетаскиванием)"
+                  editorApiRef={editorApiRef}
+                />
+              </>
+            )}
           </div>
         </div>
 
-        {showToc && headings.length >= 2 && (
+        {!isMoodboard && showToc && headings.length >= 2 && (
           <aside className="gdd-toc" aria-label="Оглавление">
             <div className="gdd-toc-title">Оглавление</div>
             {headings.map((h) => (
@@ -766,9 +801,10 @@ export default function NotesPage() {
         const matchesFilter =
           !folderFilter ||
           (folderFilter === '__none__' ? fid === null : fid === folderFilter)
+        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : n.content
         const matchesQuery =
           !query ||
-          (n.title + ' ' + n.content + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
+          (n.title + ' ' + searchableBody + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
         return matchesFilter && matchesQuery
       })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || byNotePos(a, b))
@@ -801,7 +837,7 @@ export default function NotesPage() {
 
   const current = notes.find((n) => n.id === sel) ?? filtered[0]
 
-  const createNote = (folderId?: string | null) => {
+  const createNote = (folderId?: string | null, kind: 'doc' | 'moodboard' = 'doc') => {
     const targetId = folderId !== undefined
       ? folderId
       : (folderFilter && folderFilter !== '__none__' ? folderFilter : folders[0]?.id ?? null)
@@ -810,11 +846,12 @@ export default function NotesPage() {
     const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
     const now = new Date().toISOString()
     const id = uid()
+    const isMb = kind === 'moodboard'
     add('notes', {
       id,
-      title: 'Без названия',
-      content: '',
-      icon: folderObj?.icon ?? '📄',
+      title: isMb ? 'Новый мудборд' : 'Без названия',
+      content: isMb ? createEmptyMoodboardContent() : '',
+      icon: isMb ? '🖼️' : (folderObj?.icon ?? '📄'),
       folder: folderObj?.name ?? '',
       folder_id: folderObj?.id ?? null,
       pinned: false,
@@ -992,6 +1029,9 @@ export default function NotesPage() {
         <h1>Заметки</h1>
         <button type="button" className="btn" onClick={() => setFolderModal({ folder: null })}>
           <FolderPlus size={15} />Папка
+        </button>
+        <button type="button" className="btn" onClick={() => createNote(undefined, 'moodboard')}>
+          <LayoutGrid size={15} />Мудборд
         </button>
         <button type="button" className="btn primary" onClick={() => createNote()}>
           <Plus size={15} />Заметка
@@ -1188,7 +1228,8 @@ export default function NotesPage() {
           folders={folders}
           allCollapsed={allCollapsed}
           onClose={() => setCtx(null)}
-          onCreateNoteInFolder={(fid) => createNote(fid)}
+          onCreateNoteInFolder={(fid) => createNote(fid, 'doc')}
+          onCreateMoodboardInFolder={(fid) => createNote(fid, 'moodboard')}
           onEditFolder={(f) => setFolderModal({ folder: f })}
           onMoveFolder={moveFolderOrder}
           onMoveNote={moveNoteOrder}
