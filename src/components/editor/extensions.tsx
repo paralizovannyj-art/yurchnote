@@ -6,6 +6,7 @@ import { useStore } from '../../store'
 import { prio, useOpenTask } from '../ui'
 import { createTask } from '../../lib/tasks'
 import { openLightbox } from '../ImageLightbox'
+import { GlassAudioPlayer, GlassVideoPlayer } from '../MediaPlayers'
 
 function DocImageView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
   const { src, alt, width, uploading } = node.attrs as {
@@ -149,6 +150,175 @@ export const DocImage = Node.create({
 
   addNodeView() {
     return ReactNodeViewRenderer(DocImageView)
+  },
+})
+
+function DocVideoView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
+  const { src, alt, width, uploading } = node.attrs as {
+    src: string
+    alt: string
+    width: number | null
+    uploading: boolean
+  }
+  const frameRef = useRef<HTMLDivElement>(null)
+  const editable = editor.isEditable
+
+  const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const frame = frameRef.current
+    if (!frame) return
+    const startX = e.clientX
+    const startW = frame.getBoundingClientRect().width
+    const maxW = frame.parentElement?.clientWidth ?? 720
+
+    const onMove = (ev: PointerEvent) => {
+      const nextW = Math.round(Math.max(240, Math.min(maxW, startW + (ev.clientX - startX))))
+      updateAttributes({ width: nextW })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  return (
+    <NodeViewWrapper className={'doc-img-block doc-video-block' + (selected ? ' selected' : '') + (uploading ? ' uploading' : '')}>
+      <div
+        ref={frameRef}
+        className="doc-img-frame doc-video-frame"
+        style={width ? { width: `${width}px`, maxWidth: '100%' } : undefined}
+      >
+        <GlassVideoPlayer src={src} title={alt} uploading={uploading} />
+
+        {editable && !uploading && (
+          <>
+            <div className="doc-img-tools" contentEditable={false} data-drag-handle>
+              <button
+                type="button"
+                className={'doc-img-btn' + (width && width <= 340 ? ' on' : '')}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); updateAttributes({ width: 320 }) }}
+                title="Маленький размер"
+              >
+                S
+              </button>
+              <button
+                type="button"
+                className={'doc-img-btn' + (width && width > 340 && width <= 560 ? ' on' : '')}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); updateAttributes({ width: 520 }) }}
+                title="Средний размер"
+              >
+                M
+              </button>
+              <button
+                type="button"
+                className={'doc-img-btn' + (!width ? ' on' : '')}
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); updateAttributes({ width: null }) }}
+                title="По ширине текста"
+              >
+                100%
+              </button>
+              <span className="doc-img-sep" />
+              <button
+                type="button"
+                className="doc-img-btn danger"
+                onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); deleteNode() }}
+                title="Удалить видео"
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+            <div
+              className="doc-img-resize"
+              contentEditable={false}
+              onPointerDown={startResize}
+              title="Потяните, чтобы изменить размер"
+            />
+          </>
+        )}
+      </div>
+    </NodeViewWrapper>
+  )
+}
+
+export const DocVideo = Node.create({
+  name: 'docVideo',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      src: { default: '' },
+      alt: { default: '' },
+      width: { default: null },
+      uploading: { default: false },
+      uploadId: { default: null },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'video[data-doc-video]' }, { tag: 'video[src]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['video', mergeAttributes({ 'data-doc-video': '' }, HTMLAttributes)]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DocVideoView)
+  },
+})
+
+function DocAudioView({ node, deleteNode, selected, editor }: NodeViewProps) {
+  const { src, alt, uploading } = node.attrs as {
+    src: string
+    alt: string
+    uploading: boolean
+  }
+  const editable = editor.isEditable
+
+  return (
+    <NodeViewWrapper className={'doc-audio-block' + (selected ? ' selected' : '') + (uploading ? ' uploading' : '')}>
+      <GlassAudioPlayer
+        src={src}
+        title={alt}
+        uploading={uploading}
+        onDelete={editable && !uploading ? deleteNode : undefined}
+      />
+    </NodeViewWrapper>
+  )
+}
+
+export const DocAudio = Node.create({
+  name: 'docAudio',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      src: { default: '' },
+      alt: { default: '' },
+      uploading: { default: false },
+      uploadId: { default: null },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'audio[data-doc-audio]' }, { tag: 'audio[src]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['audio', mergeAttributes({ 'data-doc-audio': '' }, HTMLAttributes)]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DocAudioView)
   },
 })
 

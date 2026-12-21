@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, useEsc, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
@@ -367,10 +367,20 @@ function Inner({
               onUploadingChange={setCommentUploading}
               onSubmitShortcut={addComment}
               variant="comment"
-              placeholder="Написать комментарий… Вставляйте фото прямо в текст (Ctrl+V), Ctrl+Enter — отправить"
+              placeholder="Написать комментарий… Вставляйте фото, видео и звук (Ctrl+V или перетаскиванием), Ctrl+Enter — отправить"
               editorApiRef={commentEditorRef}
             />
             <div className="row-actions" style={{ alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn ghost sm"
+                style={{ marginRight: 'auto' }}
+                onClick={() => commentEditorRef.current?.openMediaPicker()}
+                disabled={commentUploading}
+                title="Вставить фото, видео (.mp4, .webm) или звук (.mp3, .wav, .ogg)"
+              >
+                <Paperclip size={13} />Медиа
+              </button>
               <button type="button" className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUploading}>
                 {commentUploading ? 'Загрузка…' : 'Отправить'}
               </button>
@@ -452,7 +462,7 @@ function Inner({
               onChange={setDesc}
               onUploadingChange={setDescUploading}
               variant="field"
-              placeholder="Опишите задачу… Введите «/» для блоков или Ctrl+V, чтобы вставить фото прямо в текст"
+              placeholder="Опишите задачу… Введите «/» для блоков или вставьте фото, видео (.mp4, .webm) и звук (.mp3, .wav, .ogg)"
             />
           </div>
 

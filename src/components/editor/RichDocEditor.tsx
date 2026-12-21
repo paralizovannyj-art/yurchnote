@@ -7,14 +7,18 @@ import StarterKit from '@tiptap/starter-kit'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
-  Bold, CheckSquare, Code, Heading1, Heading2, Heading3, ImagePlus, Italic,
-  Link2, List, ListOrdered, Minus, Plus, Quote, Strikethrough, Type,
+  Bold, CheckSquare, Code, Film, Heading1, Heading2, Heading3, ImagePlus, Italic,
+  Link2, List, ListOrdered, Minus, Plus, Quote, Strikethrough, Type, Volume2,
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
 import { prio } from '../ui'
 import { createTask } from '../../lib/tasks'
-import { DocImage, TaskRefNode } from './extensions'
+import {
+  ALL_MEDIA_ACCEPT, AUDIO_ACCEPT, IMAGE_ACCEPT, VIDEO_ACCEPT,
+  cleanMediaTitle, extractMediaFiles, resolveMediaFile,
+} from '../../lib/media'
+import { DocAudio, DocImage, DocVideo, TaskRefNode } from './extensions'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
 
 export interface DocHeading {
@@ -28,13 +32,7 @@ export interface RichEditorHandle {
   focus(): void
   scrollToPos(pos: number): void
   clear(): void
-}
-
-const IMAGE_ACCEPT = 'image/png,image/jpeg,image/gif,image/webp,image/avif'
-
-function cleanAlt(file: File): string {
-  const base = file.name ? file.name.replace(/\.[^.]+$/, '').replace(/[[\]()]/g, '').trim() : ''
-  return base || 'скриншот'
+  openMediaPicker(accept?: string): void
 }
 
 type PopupState =
@@ -112,7 +110,7 @@ export function RichDocEditor({
   onHeadingsChange,
   onSubmitShortcut,
   editable = true,
-  placeholder = 'Начните писать… Введите «/» для блоков или Ctrl+V, чтобы вставить фото прямо в текст',
+  placeholder = 'Начните писать… Введите «/» для блоков или Ctrl+V / перетащите фото, видео и звук',
   variant = 'document',
   editorApiRef,
 }: {
@@ -128,6 +126,9 @@ export function RichDocEditor({
 }) {
   const tasks = useStore((s) => s.tasks)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [fileAccept, setFileAccept] = useState(ALL_MEDIA_ACCEPT)
+  const [dragOver, setDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
   const lastEmittedRef = useRef<string>(value)
   const uploadingCountRef = useRef(0)
   const popupRef = useRef<PopupState | null>(null)
@@ -149,19 +150,32 @@ export function RichDocEditor({
   const allowSlash = variant !== 'comment'
   const showToolbar = editable && variant !== 'comment'
 
-  const uploadInlineFiles = useCallback(async (ed: Editor, files: File[], insertPos?: number) => {
-    const imgs = files.filter((f) => f.type.startsWith('image/'))
-    if (imgs.length === 0) return
+  const triggerMediaPicker = useCallback((accept = ALL_MEDIA_ACCEPT) => {
+    setFileAccept(accept)
+    setTimeout(() => {
+      if (fileInputRef.current) {
+        fileInputRef.current.accept = accept
+        fileInputRef.current.click()
+      }
+    }, 0)
+  }, [])
 
-    for (const file of imgs) {
+  const uploadInlineFiles = useCallback(async (ed: Editor, files: File[], insertPos?: number) => {
+    const supported = files
+      .map((file) => ({ file, resolved: resolveMediaFile(file) }))
+      .filter((x): x is { file: File; resolved: NonNullable<ReturnType<typeof resolveMediaFile>> } => x.resolved !== null)
+    if (supported.length === 0) return
+
+    for (const { file, resolved } of supported) {
       const uploadId = crypto.randomUUID()
       const blobUrl = URL.createObjectURL(file)
-      const alt = cleanAlt(file)
+      const alt = cleanMediaTitle(file, resolved.kind)
+      const nodeType = resolved.kind === 'video' ? 'docVideo' : resolved.kind === 'audio' ? 'docAudio' : 'docImage'
 
-      const nodeSpec = {
-        type: 'docImage',
-        attrs: { src: blobUrl, alt, width: null, uploading: true, uploadId },
-      }
+      const nodeSpec =
+        nodeType === 'docAudio'
+          ? { type: 'docAudio', attrs: { src: blobUrl, alt, uploading: true, uploadId } }
+          : { type: nodeType, attrs: { src: blobUrl, alt, width: null, uploading: true, uploadId } }
 
       if (insertPos !== undefined) {
         ed.chain().focus().insertContentAt(insertPos, nodeSpec).run()
@@ -173,11 +187,14 @@ export function RichDocEditor({
       onUploadingRef.current?.(true)
 
       try {
-        const remoteUrl = await api.uploadImage(file)
+        const remoteUrl = await api.uploadMedia(file)
         if (!ed.isDestroyed) {
           let foundPos: number | null = null
           ed.state.doc.descendants((n, pos) => {
-            if (n.type.name === 'docImage' && n.attrs.uploadId === uploadId) {
+            if (
+              (n.type.name === 'docImage' || n.type.name === 'docVideo' || n.type.name === 'docAudio') &&
+              n.attrs.uploadId === uploadId
+            ) {
               foundPos = pos
               return false
             }
@@ -202,7 +219,10 @@ export function RichDocEditor({
         if (!ed.isDestroyed) {
           let foundPos: number | null = null
           ed.state.doc.descendants((n, pos) => {
-            if (n.type.name === 'docImage' && n.attrs.uploadId === uploadId) {
+            if (
+              (n.type.name === 'docImage' || n.type.name === 'docVideo' || n.type.name === 'docAudio') &&
+              n.attrs.uploadId === uploadId
+            ) {
               foundPos = pos
               return false
             }
@@ -216,11 +236,11 @@ export function RichDocEditor({
             }
           }
         }
-        useStore.getState().toast('Не удалось загрузить изображение: ' + (err as Error).message)
+        useStore.getState().toast('Не удалось загрузить файл: ' + (err as Error).message)
       } finally {
         uploadingCountRef.current = Math.max(0, uploadingCountRef.current - 1)
         onUploadingRef.current?.(uploadingCountRef.current > 0)
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 1500)
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 3000)
       }
     }
   }, [])
@@ -235,7 +255,9 @@ export function RichDocEditor({
     { id: 'ol', label: 'Нумерованный список', hint: '1. 2. 3.', keywords: 'нумерованный список 1 ol', icon: <ListOrdered size={14} />, run: (ed) => ed.chain().focus().toggleOrderedList().run() },
     { id: 'quote', label: 'Врезка / Цитата', hint: 'Выделить важную мысль', keywords: 'врезка цитата callout quote', icon: <Quote size={14} />, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
     { id: 'code', label: 'Блок кода', hint: 'Фрагмент кода или формула', keywords: 'код code', icon: <Code size={14} />, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
-    { id: 'img', label: 'Фото / GIF в текст', hint: 'Вставить прямо в это место', keywords: 'фото картинка скрин изображение gif img', icon: <ImagePlus size={14} />, run: () => fileInputRef.current?.click() },
+    { id: 'img', label: 'Фото / GIF', hint: 'Вставить изображение в текст', keywords: 'фото картинка скрин изображение gif img', icon: <ImagePlus size={14} />, run: () => triggerMediaPicker(IMAGE_ACCEPT) },
+    { id: 'video', label: 'Видео геймплея', hint: 'Клип .mp4 или .webm прямо в текст', keywords: 'видео клип mp4 webm геймплей video clip', icon: <Film size={14} />, run: () => triggerMediaPicker(VIDEO_ACCEPT) },
+    { id: 'audio', label: 'Звук / Музыка', hint: 'Аудио .mp3, .wav или .ogg с плеером', keywords: 'звук аудио музыка sfx mp3 wav ogg audio sound', icon: <Volume2 size={14} />, run: () => triggerMediaPicker(AUDIO_ACCEPT) },
     {
       id: 'wiki',
       label: 'Ссылка на задачу',
@@ -245,7 +267,7 @@ export function RichDocEditor({
       run: (ed) => { ed.chain().focus().insertContent('[[').run() },
     },
     { id: 'hr', label: 'Разделитель', hint: 'Горизонтальная линия', keywords: 'линия разделитель hr', icon: <Minus size={14} />, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
-  ], [])
+  ], [triggerMediaPicker])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -280,6 +302,8 @@ export function RichDocEditor({
       Placeholder.configure({ placeholder }),
       TrailingNode,
       DocImage,
+      DocVideo,
+      DocAudio,
       TaskRefNode,
     ],
     content: markdownToDoc(value),
@@ -290,14 +314,7 @@ export function RichDocEditor({
       },
       handlePaste(view, event) {
         if (!view.editable) return false
-        const items = Array.from(event.clipboardData?.items ?? [])
-        const files: File[] = []
-        for (const item of items) {
-          if (item.kind === 'file' && item.type.startsWith('image/')) {
-            const f = item.getAsFile()
-            if (f) files.push(f)
-          }
-        }
+        const files = extractMediaFiles(event.clipboardData)
         if (files.length === 0) return false
         event.preventDefault()
         if (editorRef.current) void uploadInlineFiles(editorRef.current, files)
@@ -305,9 +322,11 @@ export function RichDocEditor({
       },
       handleDrop(view, event, _slice, moved) {
         if (moved || !view.editable) return false
-        const files = Array.from(event.dataTransfer?.files ?? []).filter((f) => f.type.startsWith('image/'))
+        const files = extractMediaFiles(event.dataTransfer)
         if (files.length === 0) return false
         event.preventDefault()
+        dragDepthRef.current = 0
+        setDragOver(false)
         const coords = view.posAtCoords({ left: event.clientX, top: event.clientY })
         if (editorRef.current) void uploadInlineFiles(editorRef.current, files, coords?.pos)
         return true
@@ -458,9 +477,10 @@ export function RichDocEditor({
             lastEmittedRef.current = ''
             editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false })
           },
+          openMediaPicker: (accept?: string) => triggerMediaPicker(accept ?? ALL_MEDIA_ACCEPT),
         }
       : null
-  }, [editor, editorApiRef])
+  }, [editor, editorApiRef, triggerMediaPicker])
 
   useEffect(() => {
     if (!popup) return
@@ -476,7 +496,33 @@ export function RichDocEditor({
   if (!editor) return null
 
   return (
-    <div className={`rich-editor variant-${variant}` + (!editable ? ' readonly' : '')}>
+    <div
+      className={`rich-editor variant-${variant}` + (!editable ? ' readonly' : '') + (dragOver ? ' drag-over' : '')}
+      onDragEnter={(e) => {
+        if (!editable || !e.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current += 1
+        setDragOver(true)
+      }}
+      onDragOver={(e) => {
+        if (!editable || !e.dataTransfer?.types?.includes('Files')) return
+        e.preventDefault()
+      }}
+      onDragLeave={(e) => {
+        if (!editable || !e.dataTransfer?.types?.includes('Files')) return
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setDragOver(false)
+      }}
+      onDrop={(e) => {
+        if (!editable) return
+        dragDepthRef.current = 0
+        setDragOver(false)
+        if (e.defaultPrevented) return
+        const files = extractMediaFiles(e.dataTransfer)
+        if (files.length === 0) return
+        e.preventDefault()
+        void uploadInlineFiles(editor, files)
+      }}
+    >
       {showToolbar && (
         <div className="rich-toolbar">
           <button type="button" className={'rt-btn' + (editor.isActive('heading', { level: 1 }) ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleHeading({ level: 1 }).run() }} title="Заголовок 1">
@@ -518,8 +564,14 @@ export function RichDocEditor({
             <Minus size={14} />
           </button>
           <span className="rt-sep" />
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); fileInputRef.current?.click() }} title="Вставить фото прямо в текст (также Ctrl+V)">
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(IMAGE_ACCEPT) }} title="Вставить фото / GIF (также Ctrl+V)">
             <ImagePlus size={14} />
+          </button>
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(VIDEO_ACCEPT) }} title="Вставить видео геймплея (.mp4, .webm)">
+            <Film size={14} />
+          </button>
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(AUDIO_ACCEPT) }} title="Вставить звук / музыку (.mp3, .wav, .ogg)">
+            <Volume2 size={14} />
           </button>
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().insertContent('[[').run() }} title="Упомянуть задачу с доски ([[)">
             <Link2 size={14} />
@@ -532,7 +584,7 @@ export function RichDocEditor({
       <input
         ref={fileInputRef}
         type="file"
-        accept={IMAGE_ACCEPT}
+        accept={fileAccept}
         multiple
         style={{ display: 'none' }}
         onChange={(e) => {

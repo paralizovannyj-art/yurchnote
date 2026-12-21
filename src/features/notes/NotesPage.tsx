@@ -613,7 +613,7 @@ function Editor({
               onHeadingsChange={setHeadings}
               editable={!locked}
               variant="document"
-              placeholder="Начните писать диздок… Введите «/» для блоков, «[[» для ссылки на задачу, или вставьте фото через Ctrl+V прямо в текст"
+              placeholder="Начните писать диздок… Введите «/» для блоков, «[[» для ссылки на задачу, или вставьте фото, видео и звук (Ctrl+V / перетаскиванием)"
               editorApiRef={editorApiRef}
             />
           </div>

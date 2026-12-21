@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api } from './data'
+import { mediaKindFromSrc } from './lib/media'
 import { uid } from './lib/positions'
 import { TABLES, type ChangeEvent, type Comment, type Notification, type NotificationType, type Profile, type Snapshot, type TableName, type Tables, type Task } from './data/types'
 
@@ -26,7 +27,13 @@ let unsub: (() => void) | null = null
 let tid = 0
 
 function commentPreview(raw: string): string {
-  const cleaned = raw.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Изображение]').replace(/\s+/g, ' ').trim()
+  const cleaned = raw
+    .replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_m, url: string) => {
+      const k = mediaKindFromSrc(url)
+      return k === 'video' ? '[Видео]' : k === 'audio' ? '[Аудио]' : '[Изображение]'
+    })
+    .replace(/\s+/g, ' ')
+    .trim()
   return cleaned.length > 140 ? cleaned.slice(0, 140).trimEnd() + '…' : cleaned
 }
 

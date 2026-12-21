@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js'
+import { resolveMediaFile } from '../lib/media'
 import { TABLES, type Api, type Profile, type Snapshot, type TableName } from './types'
 
 export function createSupabaseApi(url: string, key: string): Api {
@@ -67,17 +68,20 @@ export function createSupabaseApi(url: string, key: string): Api {
       const { error } = await sb.from(table).delete().eq('id', id)
       if (error) throw new Error(error.message)
     },
-    async uploadImage(file) {
-      const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']
-      if (!allowed.includes(file.type)) throw new Error('Поддерживаются PNG, JPG, GIF, WebP и AVIF')
-      if (file.size > 10 * 1024 * 1024) throw new Error('Файл больше 10 МБ')
+    async uploadMedia(file) {
+      const resolved = resolveMediaFile(file)
+      if (!resolved) {
+        throw new Error('Поддерживаются фото (PNG, JPG, GIF, WebP, AVIF), видео (MP4, WebM) и звук (MP3, WAV, OGG)')
+      }
+      const maxBytes = resolved.kind === 'image' ? 15 * 1024 * 1024 : 50 * 1024 * 1024
+      if (file.size > maxBytes) {
+        throw new Error(resolved.kind === 'image' ? 'Изображение больше 15 МБ' : 'Видео или аудио больше 50 МБ')
+      }
       const { data: sessionData } = await sb.auth.getSession()
       const uid = sessionData.session?.user.id ?? 'shared'
-      const extMap: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/avif': 'avif' }
-      const ext = extMap[file.type] ?? 'png'
-      const path = `${uid}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`
+      const path = `${uid}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${resolved.ext}`
       const { error } = await sb.storage.from('media').upload(path, file, {
-        contentType: file.type,
+        contentType: resolved.contentType,
         cacheControl: '31536000',
         upsert: false,
       })

@@ -1,3 +1,4 @@
+import { resolveMediaFile } from '../lib/media'
 import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
 const DB_KEY = 'planner-demo-db-v6'
@@ -165,17 +166,22 @@ export function createLocalApi(): Api {
       }
       save(db)
     },
-    async uploadImage(file) {
-      const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']
-      if (!allowed.includes(file.type)) throw new Error('Поддерживаются PNG, JPG, GIF, WebP и AVIF')
-      if (file.size > 10 * 1024 * 1024) throw new Error('Файл больше 10 МБ')
+    async uploadMedia(file) {
+      const resolved = resolveMediaFile(file)
+      if (!resolved) {
+        throw new Error('Поддерживаются фото (PNG, JPG, GIF, WebP, AVIF), видео (MP4, WebM) и звук (MP3, WAV, OGG)')
+      }
+      const maxDemoBytes = resolved.kind === 'image' ? 10 * 1024 * 1024 : 4 * 1024 * 1024
+      if (file.size > maxDemoBytes) {
+        throw new Error(resolved.kind === 'image' ? 'Файл больше 10 МБ' : 'В демо-режиме лимит видео и аудио — 4 МБ')
+      }
       const readDataUrl = () => new Promise<string>((resolve, reject) => {
         const reader = new FileReader()
         reader.onload = () => resolve(String(reader.result))
         reader.onerror = () => reject(new Error('Не удалось прочитать файл'))
         reader.readAsDataURL(file)
       })
-      if (file.type === 'image/gif') return readDataUrl()
+      if (resolved.kind !== 'image' || resolved.contentType === 'image/gif') return readDataUrl()
       const dataUrl = await readDataUrl()
       try {
         const img = await new Promise<HTMLImageElement>((resolve, reject) => {

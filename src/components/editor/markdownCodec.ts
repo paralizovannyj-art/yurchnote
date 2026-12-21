@@ -1,6 +1,7 @@
 import type { JSONContent } from '@tiptap/react'
+import { mediaKindFromSrc } from '../../lib/media'
 
-const IMG_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:image\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+)\)/g
+const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:image|video|audio|application\/ogg)\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+)\)/g
 
 function parseImageAlt(rawAlt: string): { alt: string; width: number | null } {
   const m = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
@@ -8,8 +9,21 @@ function parseImageAlt(rawAlt: string): { alt: string; width: number | null } {
   return { alt: m[1], width: Number(m[2]) }
 }
 
-function makeImageNode(rawAlt: string, src: string): JSONContent {
+function makeMediaNode(rawAlt: string, src: string): JSONContent {
   const { alt, width } = parseImageAlt(rawAlt)
+  const kind = mediaKindFromSrc(src)
+  if (kind === 'video') {
+    return {
+      type: 'docVideo',
+      attrs: { src, alt, width, uploading: false, uploadId: null },
+    }
+  }
+  if (kind === 'audio') {
+    return {
+      type: 'docAudio',
+      attrs: { src, alt, uploading: false, uploadId: null },
+    }
+  }
   return {
     type: 'docImage',
     attrs: { src, alt, width, uploading: false, uploadId: null },
@@ -72,18 +86,18 @@ function makeParagraph(text: string): JSONContent {
 }
 
 function pushParagraphWithImages(blocks: JSONContent[], rawText: string) {
-  IMG_TOKEN_RE.lastIndex = 0
+  MEDIA_TOKEN_RE.lastIndex = 0
   let last = 0
   let m: RegExpExecArray | null
-  let foundImg = false
-  while ((m = IMG_TOKEN_RE.exec(rawText)) !== null) {
-    foundImg = true
+  let foundMedia = false
+  while ((m = MEDIA_TOKEN_RE.exec(rawText)) !== null) {
+    foundMedia = true
     const before = rawText.slice(last, m.index).trim()
     if (before) blocks.push(makeParagraph(before))
-    blocks.push(makeImageNode(m[1], m[2]))
+    blocks.push(makeMediaNode(m[1], m[2]))
     last = m.index + m[0].length
   }
-  if (!foundImg) {
+  if (!foundMedia) {
     blocks.push(makeParagraph(rawText))
   } else {
     const tail = rawText.slice(last).trim()
@@ -265,6 +279,22 @@ function serializeBlock(node: JSONContent): string {
       const w = node.attrs?.width ? Math.round(Number(node.attrs.width)) : null
       const altWithW = w && w > 0 ? `${alt}|w=${w}` : alt
       return `![${altWithW}](${src})`
+    }
+    case 'docVideo': {
+      if (node.attrs?.uploading) return ''
+      const src = String(node.attrs?.src ?? '')
+      if (!src || src.startsWith('blob:')) return ''
+      const alt = String(node.attrs?.alt ?? 'клип').replace(/[[\]()]/g, '')
+      const w = node.attrs?.width ? Math.round(Number(node.attrs.width)) : null
+      const altWithW = w && w > 0 ? `${alt}|w=${w}` : alt
+      return `![${altWithW}](${src})`
+    }
+    case 'docAudio': {
+      if (node.attrs?.uploading) return ''
+      const src = String(node.attrs?.src ?? '')
+      if (!src || src.startsWith('blob:')) return ''
+      const alt = String(node.attrs?.alt ?? 'звук').replace(/[[\]()]/g, '')
+      return `![${alt}](${src})`
     }
     case 'bulletList':
       return (node.content ?? [])

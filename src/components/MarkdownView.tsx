@@ -4,9 +4,11 @@ import { Check, Loader2, Plus } from 'lucide-react'
 import { useStore } from '../store'
 import { prio, useOpenTask } from './ui'
 import { createTask } from '../lib/tasks'
+import { mediaKindFromSrc } from '../lib/media'
 import { openLightbox } from './ImageLightbox'
+import { GlassAudioPlayer, GlassVideoPlayer } from './MediaPlayers'
 
-const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-zA-Z0-9+/=]+$/
+const SAFE_DATA_MEDIA_RE = /^data:(?:image\/(?:png|jpe?g|gif|webp|avif)|video\/(?:mp4|webm)|audio\/(?:mpeg|mp3|wav|x-wav|wave|vnd\.wave|ogg)|application\/ogg);base64,[a-zA-Z0-9+/=]+$/
 
 function safeUrlTransform(url: string): string {
   const trimmed = url.trim()
@@ -16,7 +18,7 @@ function safeUrlTransform(url: string): string {
     trimmed.startsWith('mailto:') ||
     trimmed.startsWith('#') ||
     trimmed.startsWith('/') ||
-    SAFE_DATA_IMAGE_RE.test(trimmed)
+    SAFE_DATA_MEDIA_RE.test(trimmed)
   ) {
     return trimmed
   }
@@ -167,6 +169,13 @@ export function MarkdownView({
           const widthMatch = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
           const cleanAlt = widthMatch ? widthMatch[1] : rawAlt
           const widthPx = widthMatch ? Number(widthMatch[2]) : null
+          const kind = mediaKindFromSrc(src)
+          if (kind === 'video') {
+            return <GlassVideoPlayer src={src} title={cleanAlt} width={widthPx} />
+          }
+          if (kind === 'audio') {
+            return <GlassAudioPlayer src={src} title={cleanAlt} />
+          }
           return (
             <img
               className="md-img"
