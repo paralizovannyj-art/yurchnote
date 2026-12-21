@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Bell, CheckCheck, MessageSquare, Trash2, UserCheck, X } from 'lucide-react'
 import { useStore } from '../store'
 import { Avatar, useEsc, useOpenTask } from './ui'
@@ -194,7 +195,7 @@ export function NotificationBell() {
         <Bell size={16} />
         {unread > 0 && <span className="notif-badge">{unread > 9 ? '9+' : unread}</span>}
       </button>
-      {open && btnRef.current && <Popover anchor={btnRef.current} onClose={() => setOpen(false)} />}
+      {open && btnRef.current && createPortal(<Popover anchor={btnRef.current} onClose={() => setOpen(false)} />, document.body)}
     </>
   )
 }

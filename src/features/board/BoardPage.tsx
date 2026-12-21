@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
   useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
@@ -418,14 +419,17 @@ export default function BoardPage() {
         </div>
       </div>
 
-      <DragOverlay>
-        {dragTask ? <TaskCard task={dragTask} onOpen={() => {}} overlay /> : null}
-        {dragStage ? (
-          <div className="stage-node overlay" style={{ ['--stage-color' as string]: dragStage.color }}>
-            <div className="stage-title">{dragStage.title}</div>
-          </div>
-        ) : null}
-      </DragOverlay>
+      {createPortal(
+        <DragOverlay>
+          {dragTask ? <TaskCard task={dragTask} onOpen={() => {}} overlay /> : null}
+          {dragStage ? (
+            <div className="stage-node overlay" style={{ ['--stage-color' as string]: dragStage.color }}>
+              <div className="stage-title">{dragStage.title}</div>
+            </div>
+          ) : null}
+        </DragOverlay>,
+        document.body,
+      )}
 
       {editingStage && (
         <MilestoneModal

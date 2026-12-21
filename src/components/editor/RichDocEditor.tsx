@@ -1,6 +1,7 @@
 import {
   useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject,
 } from 'react'
+import { createPortal } from 'react-dom'
 import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
@@ -541,7 +542,7 @@ export function RichDocEditor({
         }}
       />
 
-      {popup?.kind === 'slash' && filteredSlash.length > 0 && (
+      {popup?.kind === 'slash' && filteredSlash.length > 0 && createPortal(
         <div className="slash-menu glass" style={{ left: popup.left, top: popup.top }}>
           <div className="slash-head">Блоки</div>
           {filteredSlash.map((cmd, idx) => (
@@ -561,10 +562,11 @@ export function RichDocEditor({
               </span>
             </button>
           ))}
-        </div>
+        </div>,
+        document.body,
       )}
 
-      {popup?.kind === 'wiki' && (
+      {popup?.kind === 'wiki' && createPortal(
         <div className="slash-menu glass" style={{ left: popup.left, top: popup.top }}>
           <div className="slash-head">Ссылка на задачу</div>
           {filteredWiki.map((t, idx) => (
@@ -597,7 +599,8 @@ export function RichDocEditor({
           {filteredWiki.length === 0 && !popup.query.trim() && (
             <div className="muted" style={{ padding: '6px 10px', fontSize: 12 }}>Начните вводить название задачи…</div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

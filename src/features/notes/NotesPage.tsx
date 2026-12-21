@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, pointerWithin,
   useDroppable, useSensor, useSensors,
@@ -1127,20 +1128,23 @@ export default function NotesPage() {
                   )}
                 </div>
 
-                <DragOverlay>
-                  {dragNote ? (
-                    <div className="note-item drag-overlay glass">
-                      <span>{dragNote.icon}</span>
-                      <span className="nt">{dragNote.title}</span>
-                    </div>
-                  ) : dragFolder ? (
-                    <div className="folder-head drag-overlay glass">
-                      <span className="folder-icon">{dragFolder.icon}</span>
-                      <span className="dot" style={{ background: dragFolder.color, width: 6, height: 6 }} />
-                      <span className="folder-name">{dragFolder.name}</span>
-                    </div>
-                  ) : null}
-                </DragOverlay>
+                {createPortal(
+                  <DragOverlay dropAnimation={{ duration: 160, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
+                    {dragNote ? (
+                      <div className="note-item drag-overlay glass">
+                        <span>{dragNote.icon}</span>
+                        <span className="nt">{dragNote.title}</span>
+                      </div>
+                    ) : dragFolder ? (
+                      <div className="folder-head drag-overlay glass">
+                        <span className="folder-icon">{dragFolder.icon}</span>
+                        <span className="dot" style={{ background: dragFolder.color, width: 6, height: 6 }} />
+                        <span className="folder-name">{dragFolder.name}</span>
+                      </div>
+                    ) : null}
+                  </DragOverlay>,
+                  document.body,
+                )}
               </DndContext>
             </div>
           )}
@@ -1162,7 +1166,7 @@ export default function NotesPage() {
         </div>
       </div>
 
-      {ctx && (
+      {ctx && createPortal(
         <SidebarContextMenu
           ctx={ctx}
           folders={folders}
@@ -1177,7 +1181,8 @@ export default function NotesPage() {
           onDeleteFolder={requestDeleteFolder}
           onNewFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
           onDuplicateNote={duplicateNote}
-        />
+        />,
+        document.body,
       )}
 
       {folderModal && (

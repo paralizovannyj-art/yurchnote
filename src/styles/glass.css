@@ -806,6 +806,8 @@ body {
 .note-item.dragging { opacity: 0.35; }
 .note-item.drag-overlay,
 .folder-head.drag-overlay {
+  width: 258px;
+  box-sizing: border-box;
   padding: 8px 12px;
   border-radius: 12px;
   color: var(--text);
