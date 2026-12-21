@@ -10,6 +10,8 @@ interface State extends Snapshot {
   ready: boolean
   loading: boolean
   toasts: Toast[]
+  completedTasks: Record<string, number>
+  completedCols: Record<string, number>
   init(): Promise<void>
   signIn(email: string, password: string): Promise<void>
   signOut(): Promise<void>
@@ -78,6 +80,8 @@ export const useStore = create<State>((set, get) => {
     ready: false,
     loading: true,
     toasts: [],
+    completedTasks: {},
+    completedCols: {},
     async init() {
       try {
         const me = await api.getSession()
@@ -137,7 +141,21 @@ export const useStore = create<State>((set, get) => {
         const prevCol = get().columns.find((c) => c.id === (prev as Task).column_id)
         const nextCol = get().columns.find((c) => c.id === (patch as Partial<Task>).column_id)
         if (prevCol && !prevCol.is_done && nextCol?.is_done) {
-          window.dispatchEvent(new CustomEvent('task-completed', { detail: { taskId: id, colId: nextCol.id } }))
+          const ts = Date.now()
+          const doneColId = nextCol.id
+          set((s) => ({
+            completedTasks: { ...s.completedTasks, [id]: ts },
+            completedCols: { ...s.completedCols, [doneColId]: ts },
+          }))
+          setTimeout(() => {
+            set((s) => {
+              const nextTasks = { ...s.completedTasks }
+              const nextCols = { ...s.completedCols }
+              if (nextTasks[id] === ts) delete nextTasks[id]
+              if (nextCols[doneColId] === ts) delete nextCols[doneColId]
+              return { completedTasks: nextTasks, completedCols: nextCols }
+            })
+          }, 1150)
         }
       }
       api.update(table, id, patch).catch((err) => {

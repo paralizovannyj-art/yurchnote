@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type PointerEvent } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
@@ -126,6 +126,12 @@ function StageNode({
     setAddingCp(false)
   }
 
+  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`)
+    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`)
+  }
+
   return (
     <div
       ref={setSortRef}
@@ -142,6 +148,7 @@ function StageNode({
         (compact ? ' compact' : '')
       }
       onClick={onSelectStage}
+      onPointerMove={handlePointerMove}
     >
       <div ref={setDropRef} className="stage-drop-inner">
         <div className="stage-top">

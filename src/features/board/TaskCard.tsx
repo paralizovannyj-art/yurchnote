@@ -1,4 +1,4 @@
-import { useEffect, useState, type PointerEvent } from 'react'
+import type { PointerEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { CheckCircle2, Diamond } from 'lucide-react'
@@ -21,29 +21,12 @@ export default function TaskCard({
   dimmed?: boolean
 }) {
   const { profiles, labels, columns, milestones, checkpoints } = useStore()
+  const justDone = useStore((s) => !overlay && !!s.completedTasks[task.id])
   const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
-  const [justDone, setJustDone] = useState(false)
-
-  useEffect(() => {
-    if (overlay) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onDone = (e: Event) => {
-      const detail = (e as CustomEvent<{ taskId: string; colId: string }>).detail
-      if (detail?.taskId !== task.id) return
-      setJustDone(true)
-      clearTimeout(timer)
-      timer = setTimeout(() => setJustDone(false), 950)
-    }
-    window.addEventListener('task-completed', onDone)
-    return () => {
-      window.removeEventListener('task-completed', onDone)
-      clearTimeout(timer)
-    }
-  }, [overlay, task.id])
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (overlay || e.pointerType === 'touch') return
+    if (overlay) return
     const rect = e.currentTarget.getBoundingClientRect()
     e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`)
     e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`)
@@ -74,9 +57,9 @@ export default function TaskCard({
         (!overlay && activeCtxId === task.id ? ' ctx-active' : '')
       }
       onClick={() => onOpen(task.id)}
-      onPointerMove={handlePointerMove}
       {...attributes}
       {...listeners}
+      onPointerMove={handlePointerMove}
       onContextMenu={(e) => {
         if (overlay) return
         e.preventDefault()

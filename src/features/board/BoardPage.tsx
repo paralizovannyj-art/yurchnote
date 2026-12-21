@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
-  useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragStartEvent,
+  useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { Eye, EyeOff, Plus, Search } from 'lucide-react'
@@ -26,6 +26,7 @@ function Column({
   onOpen,
   defaults,
   highlightMatch,
+  isOverCol,
 }: {
   col: Col
   colIndex: number
@@ -36,30 +37,14 @@ function Column({
   onOpen: (id: string) => void
   defaults: Partial<Task>
   highlightMatch: ((t: Task) => 'match' | 'dim' | null)
+  isOverCol?: boolean
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: 'col:' + col.id })
+  const donePulse = useStore((s) => col.is_done && !!s.completedCols[col.id])
   const [adding, setAdding] = useState(false)
   const [title, setTitle] = useState('')
-  const [donePulse, setDonePulse] = useState(false)
   const cancelRef = useRef(false)
   const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
-
-  useEffect(() => {
-    if (!col.is_done) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const onDone = (e: Event) => {
-      const detail = (e as CustomEvent<{ taskId: string; colId: string }>).detail
-      if (detail?.colId !== col.id) return
-      setDonePulse(true)
-      clearTimeout(timer)
-      timer = setTimeout(() => setDonePulse(false), 750)
-    }
-    window.addEventListener('task-completed', onDone)
-    return () => {
-      window.removeEventListener('task-completed', onDone)
-      clearTimeout(timer)
-    }
-  }, [col.id, col.is_done])
 
   const submit = () => {
     if (title.trim()) createTask(title, col.id, defaults)
@@ -67,7 +52,7 @@ function Column({
   }
 
   return (
-    <div className={'col' + (col.is_done ? ' col-done' : '') + (donePulse ? ' done-pulse' : '') + (isOver ? ' over' : '')}>
+    <div className={'col' + (col.is_done ? ' col-done' : '') + (donePulse ? ' done-pulse' : '') + (isOver || isOverCol ? ' over' : '')}>
       <div className="col-head">
         <span className="dot" style={{ background: dotColor }} />
         <span className="col-title">{col.title}</span>
@@ -146,6 +131,7 @@ export default function BoardPage() {
   const [hideDone, setHideDone] = useState(false)
   const [editingStage, setEditingStage] = useState<Milestone | 'new' | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
+  const [overColId, setOverColId] = useState<string | null>(null)
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
   const cols = useMemo(() => [...columns].sort(byPos), [columns])
@@ -224,8 +210,25 @@ export default function BoardPage() {
     patch('tasks', taskId, { column_id: targetCol, position: posBetween(before?.position, after?.position) })
   }
 
+  const onDragOver = (e: DragOverEvent) => {
+    if (!e.over || String(e.active.id).startsWith('stage:')) {
+      setOverColId(null)
+      return
+    }
+    const overId = String(e.over.id)
+    if (overId.startsWith('col:')) {
+      setOverColId(overId.slice(4))
+    } else if (overId.startsWith('drop-stage:') || overId.startsWith('drop-cp:')) {
+      setOverColId(null)
+    } else {
+      const t = tasks.find((x) => x.id === overId)
+      setOverColId(t?.column_id ?? null)
+    }
+  }
+
   const onDragEnd = (e: DragEndEvent) => {
     setDragId(null)
+    setOverColId(null)
     const { active, over } = e
     if (!over) return
     const activeId = String(active.id)
@@ -313,8 +316,9 @@ export default function BoardPage() {
       sensors={sensors}
       collisionDetection={collisionDetection}
       onDragStart={(e: DragStartEvent) => setDragId(String(e.active.id))}
+      onDragOver={onDragOver}
       onDragEnd={onDragEnd}
-      onDragCancel={() => setDragId(null)}
+      onDragCancel={() => { setDragId(null); setOverColId(null) }}
     >
       <div className="workspace">
         <ProjectRoute
@@ -396,6 +400,7 @@ export default function BoardPage() {
                     onOpen={open}
                     defaults={newTaskDefaults}
                     highlightMatch={highlightMatch}
+                    isOverCol={overColId === c.id}
                   />
                 )
               })}
