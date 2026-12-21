@@ -1,0 +1,62 @@
+import { useEffect } from 'react'
+import { Route, Routes, Navigate, useNavigate } from 'react-router-dom'
+import { useStore } from './store'
+import { Sidebar } from './components/Sidebar'
+import { Toasts, useOpenTask, Backdrop } from './components/ui'
+import LoginPage from './features/auth/LoginPage'
+import BoardPage from './features/board/BoardPage'
+import ListPage from './features/list/ListPage'
+import RoadmapPage from './features/roadmap/RoadmapPage'
+import NotesPage from './features/notes/NotesPage'
+import SettingsPage from './features/settings/SettingsPage'
+import TaskDrawer from './features/task/TaskDrawer'
+import { createTask } from './lib/tasks'
+
+export default function App() {
+  const { me, ready, loading, init } = useStore()
+  const { open } = useOpenTask()
+  const navigate = useNavigate()
+
+  useEffect(() => { init() }, [init])
+
+  useEffect(() => {
+    if (!me) return
+    const h = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault()
+        const t = createTask('Новая задача')
+        if (t) open(t.id)
+      } else if (e.key === '/') {
+        const s = document.querySelector<HTMLInputElement>('[data-search]')
+        if (s) { e.preventDefault(); s.focus() }
+      }
+    }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [me, open, navigate])
+
+  if (loading) return <><Backdrop /><div className="login muted">Загрузка…</div></>
+  if (!me || !ready) return <><Backdrop /><LoginPage /><Toasts /></>
+
+  return (
+    <div className="app">
+      <Backdrop />
+      <Sidebar />
+      <main className="main">
+        <Routes>
+          <Route path="/" element={<BoardPage />} />
+          <Route path="/list" element={<ListPage />} />
+          <Route path="/roadmap" element={<RoadmapPage />} />
+          <Route path="/notes" element={<NotesPage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+      <TaskDrawer />
+      <Toasts />
+    </div>
+  )
+}

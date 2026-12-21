@@ -1,0 +1,142 @@
+-- Выполните этот файл целиком в Supabase → SQL Editor
+
+create extension if not exists "pgcrypto";
+
+-- Профили пользователей
+create table public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  name text not null,
+  color text not null default '#8b5cf6',
+  created_at timestamptz not null default now()
+);
+
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, name)
+  values (new.id, coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)));
+  return new;
+end $$;
+
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- Колонки доски
+create table public.columns (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  position double precision not null default 0,
+  is_done boolean not null default false
+);
+
+create table public.labels (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  color text not null default '#8b5cf6'
+);
+
+create table public.milestones (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text not null default '',
+  start_date date,
+  end_date date,
+  color text not null default '#8b5cf6',
+  position double precision not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create table public.tasks (
+  id uuid primary key default gen_random_uuid(),
+  title text not null,
+  description text not null default '',
+  column_id uuid not null references public.columns(id),
+  milestone_id uuid references public.milestones(id) on delete set null,
+  assignee_id uuid references public.profiles(id) on delete set null,
+  priority text not null default 'medium' check (priority in ('low','medium','high','urgent')),
+  label_ids uuid[] not null default '{}',
+  due_date date,
+  position double precision not null default 0,
+  created_by uuid references public.profiles(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create or replace function public.set_updated_at() returns trigger
+language plpgsql set search_path = public as $$
+begin new.updated_at = now(); return new; end $$;
+
+create trigger tasks_updated_at before update on public.tasks
+  for each row execute function public.set_updated_at();
+
+create table public.subtasks (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  title text not null,
+  done boolean not null default false,
+  position double precision not null default 0
+);
+
+create table public.comments (
+  id uuid primary key default gen_random_uuid(),
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  author_id uuid references public.profiles(id) on delete set null,
+  body text not null,
+  created_at timestamptz not null default now()
+);
+
+create table public.notes (
+  id uuid primary key default gen_random_uuid(),
+  title text not null default 'Без названия',
+  content text not null default '',
+  icon text not null default '📄',
+  pinned boolean not null default false,
+  updated_by uuid references public.profiles(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+-- Доступ только для авторизованных (команда)
+grant usage on schema public to anon, authenticated, service_role, supabase_auth_admin;
+revoke all on all tables in schema public from public, anon, authenticated;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['profiles','columns','labels','milestones','tasks','subtasks','comments','notes'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('create policy "team_all" on public.%I for all to authenticated using (true) with check (true)', t);
+    execute format('grant select, insert, update, delete on public.%I to authenticated, service_role', t);
+    execute format('alter publication supabase_realtime add table public.%I', t);
+  end loop;
+end $$;
+
+revoke all on function public.handle_new_user() from public, anon, authenticated;
+grant execute on function public.handle_new_user() to supabase_auth_admin, postgres, service_role;
+revoke all on function public.set_updated_at() from public, anon;
+grant execute on function public.set_updated_at() to authenticated, service_role, postgres;
+
+-- Индексы внешних ключей
+create index if not exists tasks_column_id_idx on public.tasks (column_id);
+create index if not exists tasks_milestone_id_idx on public.tasks (milestone_id);
+create index if not exists tasks_assignee_id_idx on public.tasks (assignee_id);
+create index if not exists tasks_created_by_idx on public.tasks (created_by);
+create index if not exists subtasks_task_id_idx on public.subtasks (task_id);
+create index if not exists comments_task_id_idx on public.comments (task_id);
+create index if not exists comments_author_id_idx on public.comments (author_id);
+create index if not exists notes_updated_by_idx on public.notes (updated_by);
+
+-- Начальные колонки и метки
+insert into public.columns (title, position, is_done) values
+  ('Идеи', 1, false),
+  ('К работе', 2, false),
+  ('В процессе', 3, false),
+  ('Проверка', 4, false),
+  ('Готово', 5, true);
+
+insert into public.labels (name, color) values
+  ('Геймплей', '#8b5cf6'),
+  ('Арт', '#ec4899'),
+  ('Код', '#0a84ff'),
+  ('Звук', '#ff9f0a'),
+  ('Баг', '#ff453a');
