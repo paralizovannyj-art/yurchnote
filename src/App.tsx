@@ -39,27 +39,35 @@ export default function App() {
     return () => window.removeEventListener('keydown', h)
   }, [me, open])
 
-  if (loading) return <><Backdrop /><div className="login muted">Загрузка…</div></>
-  if (!me || !ready) return <><Backdrop /><LoginPage /><Toasts /></>
-
   return (
-    <div className="app">
+    <>
       <Backdrop />
-      <Sidebar />
-      <main className="main">
-        <div key={location.pathname} className="page-transition">
-          <Routes>
-            <Route path="/" element={<BoardPage />} />
-            <Route path="/notes" element={<NotesPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+      {loading ? (
+        <div className="login muted">Загрузка…</div>
+      ) : !me || !ready ? (
+        <>
+          <LoginPage />
+          <Toasts />
+        </>
+      ) : (
+        <div className="app">
+          <Sidebar />
+          <main className="main">
+            <div key={location.pathname} className="page-transition">
+              <Routes>
+                <Route path="/" element={<BoardPage />} />
+                <Route path="/notes" element={<NotesPage />} />
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </div>
+          </main>
+          <TaskDrawer />
+          <TaskContextMenu />
+          <ImageLightbox />
+          <Toasts />
         </div>
-      </main>
-      <TaskDrawer />
-      <TaskContextMenu />
-      <ImageLightbox />
-      <Toasts />
-    </div>
+      )}
+    </>
   )
 }

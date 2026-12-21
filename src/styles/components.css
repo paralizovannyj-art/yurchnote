@@ -153,8 +153,8 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 .toast { background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); padding: 9px 16px; border-radius: var(--r1); animation: pop 150ms ease; }
 
 @keyframes fade { from { opacity: 0 } }
-@keyframes pop { from { opacity: 0; transform: scale(.97) } }
-@keyframes slide { from { transform: translateX(30px); opacity: 0 } }
+@keyframes pop { from { transform: scale(.97) } }
+@keyframes slide { from { transform: translate3d(24px, 0, 0) } to { transform: translate3d(0, 0, 0) } }
 
 @media (max-width: 768px) {
   .app { flex-direction: column-reverse; }

@@ -1,12 +1,28 @@
 /* ===== Liquid Glass слой (подключается последним) ===== */
 
 /* Фон */
-.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: var(--bg); }
-.blob { position: absolute; border-radius: 50%; filter: blur(80px); opacity: var(--blob-opacity); animation: drift 34s ease-in-out infinite alternate; will-change: transform; }
-.blob.b1 { width: 55vmax; height: 55vmax; background: #7c5cff; top: -18vmax; left: -12vmax; }
-.blob.b2 { width: 48vmax; height: 48vmax; background: #38bdf8; bottom: -16vmax; right: -10vmax; animation-duration: 40s; animation-delay: -8s; }
-.blob.b3 { width: 40vmax; height: 40vmax; background: #f472b6; top: 30%; left: 45%; animation-duration: 46s; animation-delay: -16s; opacity: calc(var(--blob-opacity) * 0.8); }
-@keyframes drift { from { transform: translate(0, 0) scale(1); } to { transform: translate(8vmax, 6vmax) scale(1.18); } }
+body {
+  background:
+    radial-gradient(60vmax circle at 12% 10%, rgba(124, 92, 255, 0.24), transparent 62%),
+    radial-gradient(54vmax circle at 88% 88%, rgba(56, 189, 248, 0.2), transparent 62%),
+    radial-gradient(46vmax circle at 58% 55%, rgba(244, 114, 182, 0.16), transparent 64%),
+    var(--bg);
+}
+.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: transparent; pointer-events: none; }
+.blob { position: absolute; border-radius: 50%; opacity: var(--blob-opacity); animation: drift 34s ease-in-out infinite alternate; will-change: transform; }
+.blob.b1 {
+  width: 68vmax; height: 68vmax; top: -22vmax; left: -16vmax;
+  background: radial-gradient(circle, #7c5cff 0%, rgba(124, 92, 255, 0.45) 36%, rgba(124, 92, 255, 0) 70%);
+}
+.blob.b2 {
+  width: 60vmax; height: 60vmax; bottom: -20vmax; right: -14vmax; animation-duration: 40s; animation-delay: -8s;
+  background: radial-gradient(circle, #38bdf8 0%, rgba(56, 189, 248, 0.45) 36%, rgba(56, 189, 248, 0) 70%);
+}
+.blob.b3 {
+  width: 52vmax; height: 52vmax; top: 24%; left: 40%; animation-duration: 46s; animation-delay: -16s; opacity: calc(var(--blob-opacity) * 0.85);
+  background: radial-gradient(circle, #f472b6 0%, rgba(244, 114, 182, 0.42) 36%, rgba(244, 114, 182, 0) 70%);
+}
+@keyframes drift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(8vmax, 6vmax, 0) scale(1.16); } }
 @media (prefers-reduced-motion: reduce) { .blob { animation: none; } }
 
 .app, .login { position: relative; z-index: 1; }
@@ -46,6 +62,10 @@
 .btn.primary { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); border-color: transparent; color: #fff; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 6px 20px var(--accent-soft); }
 .btn.primary:hover { filter: brightness(1.06); background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
 .btn.ghost { background: transparent; box-shadow: none; border-color: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+:is(.glass, .sidebar, .col, .note-editor, .notes-list-wrap, .card-block, .modal, .drawer) .btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .icon-btn { border-radius: 50%; }
 
 /* Поля */
@@ -84,7 +104,7 @@
 .modal { border-radius: var(--r3); padding: 24px; animation: springPop 320ms cubic-bezier(0.2, 0.9, 0.3, 1.2); }
 .overlay.right { padding: 12px; }
 .drawer { height: 100%; border-radius: var(--r3); animation: slide 300ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-@keyframes springPop { from { opacity: 0; transform: scale(0.94); } }
+@keyframes springPop { from { transform: scale(0.95); } to { transform: scale(1); } }
 .toast { border-radius: 999px; padding: 10px 20px; }
 
 /* Заметки, настройки, логин */
@@ -984,7 +1004,8 @@
   box-shadow: var(--highlight), 0 16px 40px rgba(25, 35, 70, 0.18);
 }
 @keyframes ctxPop {
-  from { opacity: 0; transform: scale(0.95); }
+  from { transform: scale(0.96); }
+  to { transform: scale(1); }
 }
 
 .ctx-item {
@@ -1478,22 +1499,26 @@
   100% { opacity: 0; transform: scale(0.85) translateY(-4px); }
 }
 
-/* Переходы между страницами */
+/* Переходы между страницами (без opacity на обёртке, чтобы не ломать backdrop-filter) */
 .page-transition {
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
-  animation: pageEnter 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-@keyframes pageEnter {
+.page-transition .card:not(.just-done),
+.page-transition .stage-node,
+.page-transition .note-item,
+.page-transition .page-head h1,
+.page-transition .card-block > * {
+  animation: contentGlide 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes contentGlide {
   from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.992);
+    transform: translate3d(0, 5px, 0);
   }
   to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translate3d(0, 0, 0);
   }
 }
