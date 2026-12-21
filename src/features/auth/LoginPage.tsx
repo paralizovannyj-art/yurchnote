@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { CheckSquare } from 'lucide-react'
 import { useStore } from '../../store'
 import { api } from '../../data'
 import { Avatar } from '../../components/ui'
+import { Logo } from '../../components/Logo'
 
 export default function LoginPage() {
   const signIn = useStore((s) => s.signIn)
@@ -22,7 +22,7 @@ export default function LoginPage() {
   return (
     <div className="login">
       <form className="login-card" onSubmit={(e) => submit(e)}>
-        <div className="brand" style={{ padding: 0 }}><span className="brand-logo"><CheckSquare size={14} /></span>Планер</div>
+        <div className="brand" style={{ padding: 0, fontSize: 18 }}><span className="brand-logo"><Logo size={34} /></span>YurchNote</div>
         {demo ? (
           <>
             <h1>Кто вы?</h1>

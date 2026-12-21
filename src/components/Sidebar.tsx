@@ -1,9 +1,10 @@
 import { NavLink } from 'react-router-dom'
-import { CheckSquare, Kanban, NotebookText, Settings, Sun, Moon, LogOut } from 'lucide-react'
+import { Kanban, NotebookText, Settings, Sun, Moon, LogOut } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../data'
 import { Avatar } from './ui'
 import { NotificationBell } from './NotificationBell'
+import { Logo } from './Logo'
 import { useTheme } from '../lib/theme'
 
 const links = [
@@ -18,8 +19,8 @@ export function Sidebar() {
   return (
     <nav className="sidebar">
       <div className="brand">
-        <span className="brand-logo"><CheckSquare size={14} /></span>
-        <span className="brand-title">Планер</span>
+        <span className="brand-logo"><Logo size={26} /></span>
+        <span className="brand-title">YurchNote</span>
         <NotificationBell />
       </div>
       {links.map(({ to, label, icon: Icon, end }) => (
