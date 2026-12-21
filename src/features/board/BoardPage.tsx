@@ -5,7 +5,7 @@ import {
   useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
-import { Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Plus, Search, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Image, Plus, Search, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
 import {
@@ -22,6 +22,7 @@ import TaskCard from './TaskCard'
 import type { Column as Col, Milestone, Priority, Task } from '../../data/types'
 
 const COL_DOTS = ['#8e8e93', '#0a84ff', '#ff9f0a', '#af52de', '#30d158']
+const COVERS_STORAGE_KEY = 'yurchnote-board-covers'
 
 function extractDropStageId(id: string): string | null {
   if (id.startsWith('drop-stage:')) return id.slice(11)
@@ -81,6 +82,7 @@ function Column({
   tasks,
   hiddenDoneCount,
   hideDone,
+  showCovers,
   onShowDone,
   onOpen,
   defaults,
@@ -92,6 +94,7 @@ function Column({
   tasks: Task[]
   hiddenDoneCount: number
   hideDone: boolean
+  showCovers: boolean
   onShowDone: () => void
   onOpen: (id: string) => void
   defaults: Partial<Task>
@@ -142,6 +145,7 @@ function Column({
                   key={t.id}
                   task={t}
                   onOpen={onOpen}
+                  showCovers={showCovers}
                 />
               ))}
             </div>
@@ -185,6 +189,20 @@ export default function BoardPage() {
   const [assignee, setAssignee] = useState('')
   const [priority, setPriority] = useState<'' | Priority>('')
   const [hideDone, setHideDone] = useState(false)
+  const [showCovers, setShowCovers] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(COVERS_STORAGE_KEY) !== '0'
+    } catch {
+      return true
+    }
+  })
+  const toggleCovers = () => {
+    setShowCovers((prev) => {
+      const next = !prev
+      try { localStorage.setItem(COVERS_STORAGE_KEY, next ? '1' : '0') } catch { /* ignore */ }
+      return next
+    })
+  }
   const [editingStage, setEditingStage] = useState<Milestone | 'new' | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
   const [overColId, setOverColId] = useState<string | null>(null)
@@ -558,15 +576,27 @@ export default function BoardPage() {
             {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
 
-          <button
-            type="button"
-            className={'filter-chip' + (hideDone ? ' on' : '')}
-            style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            onClick={() => setHideDone((h) => !h)}
-          >
-            {hideDone ? <Eye size={13} /> : <EyeOff size={13} />}
-            {hideDone ? 'Показать готовые' : 'Скрыть готовые'}
-          </button>
+          <div className="board-right-toggles">
+            <button
+              type="button"
+              className={'filter-chip' + (showCovers ? ' on' : '')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              onClick={toggleCovers}
+              title={showCovers ? 'Скрыть мини-обложки на карточках' : 'Показывать мини-обложки на карточках'}
+            >
+              <Image size={13} />
+              <span>Обложки</span>
+            </button>
+            <button
+              type="button"
+              className={'filter-chip' + (hideDone ? ' on' : '')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+              onClick={() => setHideDone((h) => !h)}
+            >
+              {hideDone ? <Eye size={13} /> : <EyeOff size={13} />}
+              {hideDone ? 'Показать готовые' : 'Скрыть готовые'}
+            </button>
+          </div>
         </div>
 
         <div className="board-wrap">
@@ -584,6 +614,7 @@ export default function BoardPage() {
                     tasks={hideDone && c.is_done ? [] : colTasks}
                     hiddenDoneCount={colTasks.length}
                     hideDone={hideDone}
+                    showCovers={showCovers}
                     onShowDone={() => setHideDone(false)}
                     onOpen={open}
                     defaults={newTaskDefaults}
@@ -599,7 +630,7 @@ export default function BoardPage() {
 
       {createPortal(
         <DragOverlay>
-          {dragTask ? <TaskCard task={dragTask} onOpen={() => {}} overlay /> : null}
+          {dragTask ? <TaskCard task={dragTask} onOpen={() => {}} showCovers={showCovers} overlay /> : null}
           {dragStage ? (
             <div className="stage-node overlay" style={{ ['--stage-color' as string]: dragStage.color }}>
               <div className="stage-title">{dragStage.title}</div>

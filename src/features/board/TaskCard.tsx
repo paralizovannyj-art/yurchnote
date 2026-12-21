@@ -1,9 +1,11 @@
-import type { PointerEvent } from 'react'
+import { useMemo, useState, type PointerEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { CheckCircle2, CheckSquare, Diamond, MessageSquare } from 'lucide-react'
+import { CheckCircle2, CheckSquare, Diamond, Film, Image, Maximize2, MessageSquare, Play, Volume2 } from 'lucide-react'
 import { useStore } from '../../store'
+import { extractTaskMediaSummary } from '../../lib/media'
 import { Avatar, LabelChip, prio } from '../../components/ui'
+import { openLightbox } from '../../components/ImageLightbox'
 import { openTaskContextMenu, useActiveContextTaskId } from '../../components/TaskContextMenu'
 import type { Task } from '../../data/types'
 
@@ -11,15 +13,21 @@ export default function TaskCard({
   task,
   onOpen,
   overlay,
+  showCovers = true,
 }: {
   task: Task
   onOpen: (id: string) => void
   overlay?: boolean
+  showCovers?: boolean
 }) {
   const { profiles, labels, columns, milestones, checkpoints, subtasks, comments } = useStore()
   const justDone = useStore((s) => !overlay && !!s.completedTasks[task.id])
   const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+
+  const media = useMemo(() => extractTaskMediaSummary(task.description), [task.description])
+  const activeCover = showCovers && media.cover && failedSrc !== media.cover.src ? media.cover : null
 
   const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (overlay) return
@@ -64,6 +72,60 @@ export default function TaskCard({
       }}
     >
       {justDone && <CheckCircle2 size={14} className="done-burst-icon" aria-hidden />}
+
+      {activeCover && (
+        <div className={'card-cover' + (finished ? ' done' : '')}>
+          {activeCover.kind === 'image' ? (
+            <img
+              src={activeCover.src}
+              alt={activeCover.alt || task.title}
+              className="card-cover-media"
+              loading="lazy"
+              draggable={false}
+              onError={() => setFailedSrc(activeCover.src)}
+            />
+          ) : (
+            <video
+              src={activeCover.src}
+              className="card-cover-media"
+              preload="metadata"
+              muted
+              playsInline
+              onError={() => setFailedSrc(activeCover.src)}
+            />
+          )}
+          {!overlay && (
+            <button
+              type="button"
+              className="card-cover-zoom"
+              onPointerDown={(e) => e.stopPropagation()}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                openLightbox(activeCover.src, activeCover.alt || task.title)
+              }}
+              title="Открыть крупно"
+              aria-label="Открыть превью крупно"
+            >
+              <Maximize2 size={12} />
+            </button>
+          )}
+          {(activeCover.kind === 'video' || media.imageCount > 1) && (
+            <div className="card-cover-badges">
+              {activeCover.kind === 'video' && (
+                <span className="card-cover-pill">
+                  <Play size={9} />Видео
+                </span>
+              )}
+              {media.imageCount > 1 && (
+                <span className="card-cover-pill">+{media.imageCount - 1}</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {(tl.length > 0 || cp) && (
         <div className="card-top">
           <div className="card-labels">
@@ -96,6 +158,24 @@ export default function TaskCard({
           <span className="meta-item" title={`Комментарии: ${commentCount}`}>
             <MessageSquare size={12} />
             <span>{commentCount}</span>
+          </span>
+        )}
+        {!showCovers && media.imageCount > 0 && (
+          <span className="meta-item" title={`Изображения: ${media.imageCount}`}>
+            <Image size={12} />
+            <span>{media.imageCount}</span>
+          </span>
+        )}
+        {media.videoCount > 0 && activeCover?.kind !== 'video' && (
+          <span className="meta-item" title={`Видео: ${media.videoCount}`}>
+            <Film size={12} />
+            <span>{media.videoCount}</span>
+          </span>
+        )}
+        {media.audioCount > 0 && (
+          <span className="meta-item" title={`Аудио: ${media.audioCount}`}>
+            <Volume2 size={12} />
+            <span>{media.audioCount}</span>
           </span>
         )}
         <span style={{ marginLeft: 'auto' }}><Avatar user={user} size={20} /></span>

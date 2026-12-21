@@ -107,3 +107,49 @@ export function extractMediaFiles(dt: DataTransfer | null | undefined): File[] {
   }
   return raw.filter((f) => resolveMediaFile(f) !== null)
 }
+
+export interface TaskMediaSummary {
+  cover: { src: string; alt: string; kind: 'image' | 'video' } | null
+  imageCount: number
+  videoCount: number
+  audioCount: number
+}
+
+const MD_MEDIA_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:image|video|audio|application\/ogg)\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+)\)/g
+
+export function extractTaskMediaSummary(md: string): TaskMediaSummary {
+  if (!md || !md.trim()) {
+    return { cover: null, imageCount: 0, videoCount: 0, audioCount: 0 }
+  }
+  const withoutCode = md.replace(/```[\s\S]*?```/g, '')
+  let firstImage: { src: string; alt: string; kind: 'image' } | null = null
+  let firstVideo: { src: string; alt: string; kind: 'video' } | null = null
+  let imageCount = 0
+  let videoCount = 0
+  let audioCount = 0
+
+  MD_MEDIA_RE.lastIndex = 0
+  let m: RegExpExecArray | null
+  while ((m = MD_MEDIA_RE.exec(withoutCode)) !== null) {
+    const rawAlt = m[1] ?? ''
+    const src = m[2]
+    const alt = rawAlt.replace(/\|w=\d{2,4}$/, '').trim()
+    const kind = mediaKindFromSrc(src)
+    if (kind === 'image') {
+      imageCount++
+      if (!firstImage) firstImage = { src, alt, kind: 'image' }
+    } else if (kind === 'video') {
+      videoCount++
+      if (!firstVideo) firstVideo = { src, alt, kind: 'video' }
+    } else if (kind === 'audio') {
+      audioCount++
+    }
+  }
+
+  return {
+    cover: firstImage ?? firstVideo ?? null,
+    imageCount,
+    videoCount,
+    audioCount,
+  }
+}
