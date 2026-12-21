@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  Bold, CheckSquare, ChevronDown, ChevronRight, Folder, Heading2, Link2,
+  Bold, CheckSquare, ChevronDown, ChevronRight, Folder, Heading2, ImagePlus, Link2,
   PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Search, Trash2,
 } from 'lucide-react'
 import { useStore } from '../../store'
@@ -8,6 +8,7 @@ import { ConfirmDialog, EmptyState, MarkdownView, prio, toggleMarkdownCheckbox }
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { createTask } from '../../lib/tasks'
+import { useImageUpload } from '../../lib/imageUpload'
 import type { Note } from '../../data/types'
 
 type ViewMode = 'edit' | 'split' | 'preview'
@@ -62,6 +63,7 @@ function Editor({
   const iconRef = useRef<HTMLInputElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const contentRef = useRef<HTMLTextAreaElement>(null)
+  const imgUpload = useImageUpload(setContent, contentRef)
   const deletedRef = useRef(false)
   const latestRef = useRef({ title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null })
   latestRef.current = { title, content, icon, noteTitle: note.title, noteContent: note.content, noteIcon: note.icon, meId: me?.id ?? null }
@@ -308,6 +310,9 @@ function Editor({
         </span>
         {showEditor && (
           <div className="note-toolbar">
+            <button type="button" className="tool-btn" onClick={imgUpload.openFilePicker} disabled={imgUpload.uploading} title="Прикрепить картинку или GIF (также Ctrl+V)">
+              <ImagePlus size={13} />{imgUpload.uploading ? 'Загрузка…' : 'Картинка'}
+            </button>
             <button type="button" className="tool-btn" onClick={() => insertSnippet('\n- [ ] ')} title="Вставить чек-бокс (- [ ])">
               <CheckSquare size={13} />Чек-бокс
             </button>
@@ -362,7 +367,7 @@ function Editor({
           <textarea
             ref={contentRef}
             className="note-textarea"
-            placeholder={'Пишите диздок здесь.\n\n• - [ ] Чек-лист (Enter продолжает список)\n• [[Название задачи]] — быстрая ссылка на задачу\n• # Заголовок, **жирный**, списки'}
+            placeholder={'Пишите диздок здесь.\n\n• Ctrl+V или перетащите картинку / GIF\n• - [ ] Чек-лист (Enter продолжает список)\n• [[Название задачи]] — быстрая ссылка на задачу'}
             value={content}
             onChange={(e) => {
               setContent(e.target.value)
@@ -370,6 +375,9 @@ function Editor({
             }}
             onClick={(e) => updateWiki(e.currentTarget.value, e.currentTarget.selectionStart)}
             onKeyDown={onEditorKeyDown}
+            onPaste={imgUpload.onPaste}
+            onDragOver={imgUpload.onDragOver}
+            onDrop={imgUpload.onDrop}
           />
         )}
         {showPreview && (
@@ -381,6 +389,7 @@ function Editor({
         )}
       </div>
 
+      {imgUpload.fileInput}
       {confirm && (
         <ConfirmDialog
           text={`Заметка «${note.title}» будет удалена.`}

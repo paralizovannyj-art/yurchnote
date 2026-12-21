@@ -3,6 +3,7 @@ import { Route, Routes, Navigate } from 'react-router-dom'
 import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
+import { ImageLightbox } from './components/ImageLightbox'
 import LoginPage from './features/auth/LoginPage'
 import BoardPage from './features/board/BoardPage'
 import ListPage from './features/list/ListPage'
@@ -54,6 +55,7 @@ export default function App() {
         </Routes>
       </main>
       <TaskDrawer />
+      <ImageLightbox />
       <Toasts />
     </div>
   )

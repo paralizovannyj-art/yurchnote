@@ -1,9 +1,27 @@
 import { isValidElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { Check, Plus } from 'lucide-react'
+import { Check, Loader2, Plus } from 'lucide-react'
 import { useStore } from '../store'
 import { prio, useOpenTask } from './ui'
 import { createTask } from '../lib/tasks'
+import { openLightbox } from './ImageLightbox'
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif);base64,[a-zA-Z0-9+/=]+$/
+
+function safeUrlTransform(url: string): string {
+  const trimmed = url.trim()
+  if (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('#') ||
+    trimmed.startsWith('/') ||
+    SAFE_DATA_IMAGE_RE.test(trimmed)
+  ) {
+    return trimmed
+  }
+  return ''
+}
 
 const TASK_LINE_RE = /^(\s*(?:[-*+]|\d+\.)\s+)\[([ xX])\](\s+.*)$/
 
@@ -128,12 +146,33 @@ export function MarkdownView({
   const processed = preprocessMarkdown(children)
   return (
     <ReactMarkdown
+      urlTransform={safeUrlTransform}
       components={{
         li: ({ node: _node, children: liChildren, ...props }) => (
           <li {...props} className={hasCheckboxChild(liChildren) ? 'task-li' : undefined}>
             {liChildren}
           </li>
         ),
+        img: ({ node: _node, src, alt }) => {
+          if (!src) return null
+          if (src.startsWith('#uploading-')) {
+            return (
+              <span className="img-uploading">
+                <Loader2 size={14} className="spin" />
+                Загрузка изображения…
+              </span>
+            )
+          }
+          return (
+            <img
+              className="md-img"
+              src={src}
+              alt={alt ?? ''}
+              loading="lazy"
+              onClick={(e) => { e.preventDefault(); e.stopPropagation(); openLightbox(src, alt) }}
+            />
+          )
+        },
         a: ({ node: _node, href, children: aChildren, ...props }) => {
           if (href && href.startsWith('#cb:')) {
             const [, lineStr, checkedStr] = href.split(':')

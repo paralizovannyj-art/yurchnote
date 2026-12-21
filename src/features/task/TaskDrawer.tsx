@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { GripVertical, Link2, Plus, Trash2, X } from 'lucide-react'
+import { GripVertical, ImagePlus, Link2, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
+import { useImageUpload } from '../../lib/imageUpload'
 import type { Priority, Subtask, Task } from '../../data/types'
 
 function SortableSubtask({
@@ -56,6 +57,9 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
   const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const titleRef = useRef<HTMLInputElement>(null)
   const descRef = useRef<HTMLTextAreaElement>(null)
+  const commentRef = useRef<HTMLTextAreaElement>(null)
+  const descUpload = useImageUpload(setDesc, descRef, () => setPreview(false))
+  const commentUpload = useImageUpload(setComment, commentRef)
   const deletedRef = useRef(false)
   const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
   latestRef.current = { title, desc, taskTitle: task.title, taskDesc: task.description }
@@ -211,13 +215,19 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
       </div>
 
       <div className="field">
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
           <label>Описание</label>
-          <div className="seg"><button className={!preview ? 'on' : ''} onClick={() => setPreview(false)}>Правка</button><button className={preview ? 'on' : ''} onClick={() => setPreview(true)}>Просмотр</button></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button type="button" className="tool-btn" onClick={descUpload.openFilePicker} disabled={descUpload.uploading} title="Прикрепить скрин или GIF (Ctrl+V)">
+              <ImagePlus size={12} />{descUpload.uploading ? 'Загрузка…' : 'Скрин'}
+            </button>
+            <div className="seg"><button className={!preview ? 'on' : ''} onClick={() => setPreview(false)}>Правка</button><button className={preview ? 'on' : ''} onClick={() => setPreview(true)}>Просмотр</button></div>
+          </div>
         </div>
         {preview
           ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <MarkdownView onToggleCheckbox={(line) => { const next = toggleMarkdownCheckbox(desc, line); setDesc(next); patch('tasks', task.id, { description: next }) }}>{desc}</MarkdownView> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
-          : <textarea ref={descRef} className="input" rows={5} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
+          : <textarea ref={descRef} className="input" rows={5} placeholder="Поддерживается Markdown и вставка скринов по Ctrl+V" value={desc} onChange={(e) => setDesc(e.target.value)} onPaste={descUpload.onPaste} onDragOver={descUpload.onDragOver} onDrop={descUpload.onDrop} />}
+        {descUpload.fileInput}
       </div>
 
       <div className="field">
@@ -300,14 +310,33 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
               <Avatar user={a} />
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 12 }}><b>{a?.name ?? 'Удалённый пользователь'}</b> <span className="muted">{relTime(c.created_at)}</span></div>
-                <div className="bubble">{c.body}</div>
+                <div className="bubble md"><MarkdownView>{c.body}</MarkdownView></div>
               </div>
               {c.author_id === me?.id && <button className="icon-btn" onClick={() => del('comments', c.id)} title="Удалить"><Trash2 size={14} /></button>}
             </div>
           )
         })}
-        <textarea className="input" rows={2} placeholder="Написать комментарий… (Ctrl+Enter — отправить)" value={comment} onChange={(e) => setComment(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && addComment()} />
-        <div className="row-actions"><button className="btn primary sm" onClick={addComment} disabled={!comment.trim()}>Отправить</button></div>
+        <textarea
+          ref={commentRef}
+          className="input"
+          rows={2}
+          placeholder="Комментарий… (Ctrl+V — вставить скрин, Ctrl+Enter — отправить)"
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !commentUpload.uploading && addComment()}
+          onPaste={commentUpload.onPaste}
+          onDragOver={commentUpload.onDragOver}
+          onDrop={commentUpload.onDrop}
+        />
+        <div className="row-actions" style={{ alignItems: 'center' }}>
+          <button type="button" className="tool-btn" style={{ marginRight: 'auto' }} onClick={commentUpload.openFilePicker} disabled={commentUpload.uploading} title="Прикрепить скрин или GIF">
+            <ImagePlus size={13} />{commentUpload.uploading ? 'Загрузка…' : 'Скрин / GIF'}
+          </button>
+          <button className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUpload.uploading}>
+            {commentUpload.uploading ? 'Загрузка…' : 'Отправить'}
+          </button>
+        </div>
+        {commentUpload.fileInput}
       </div>
 
       <div style={{ marginTop: 'auto', paddingTop: 12 }}>

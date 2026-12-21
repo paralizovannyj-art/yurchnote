@@ -63,7 +63,7 @@ function handleGlobalEsc(e: KeyboardEvent) {
   }
 }
 
-function useEsc(onClose: () => void) {
+export function useEsc(onClose: () => void) {
   const ref = useRef(onClose)
   ref.current = onClose
   useEffect(() => {

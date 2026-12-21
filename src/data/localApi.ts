@@ -139,6 +139,38 @@ export function createLocalApi(): Api {
       }
       save(db)
     },
+    async uploadImage(file) {
+      const allowed = ['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']
+      if (!allowed.includes(file.type)) throw new Error('Поддерживаются PNG, JPG, GIF, WebP и AVIF')
+      if (file.size > 10 * 1024 * 1024) throw new Error('Файл больше 10 МБ')
+      const readDataUrl = () => new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('Не удалось прочитать файл'))
+        reader.readAsDataURL(file)
+      })
+      if (file.type === 'image/gif') return readDataUrl()
+      const dataUrl = await readDataUrl()
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const i = new Image()
+          i.onload = () => resolve(i)
+          i.onerror = () => reject(new Error('invalid image'))
+          i.src = dataUrl
+        })
+        if (img.width <= 1280) return dataUrl
+        const scale = 1280 / img.width
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.round(img.width * scale)
+        canvas.height = Math.round(img.height * scale)
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return dataUrl
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
+        return canvas.toDataURL('image/webp', 0.86)
+      } catch {
+        return dataUrl
+      }
+    },
     subscribe() { return () => {} },
   }
 }
