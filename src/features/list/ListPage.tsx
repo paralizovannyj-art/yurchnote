@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { Search, ArrowUp, ArrowDown, Plus } from 'lucide-react'
 import { useStore, byPos } from '../../store'
 import { Avatar, LabelChip, PriorityBadge, EmptyState, useOpenTask, PRIORITIES } from '../../components/ui'
+import { openTaskContextMenu } from '../../components/TaskContextMenu'
 import { createTask } from '../../lib/tasks'
 import type { Task } from '../../data/types'
 
@@ -50,7 +51,12 @@ export default function ListPage() {
     const user = profiles.find((p) => p.id === t.assignee_id)
     const ms = milestones.find((m) => m.id === t.milestone_id)
     return (
-      <tr key={t.id} className="row" onClick={() => open(t.id)}>
+      <tr
+        key={t.id}
+        className="row"
+        onClick={() => open(t.id)}
+        onContextMenu={(e) => { e.preventDefault(); openTaskContextMenu(t.id, e.clientX, e.clientY) }}
+      >
         <td style={{ fontWeight: 500 }}>{t.title}</td>
         <td>{col?.title}</td>
         <td><div className="cell-flex"><Avatar user={user} size={20} />{user?.name ?? <span className="muted">—</span>}</div></td>

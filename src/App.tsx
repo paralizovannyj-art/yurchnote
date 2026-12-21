@@ -4,6 +4,7 @@ import { useStore } from './store'
 import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
 import { ImageLightbox } from './components/ImageLightbox'
+import { TaskContextMenu } from './components/TaskContextMenu'
 import LoginPage from './features/auth/LoginPage'
 import BoardPage from './features/board/BoardPage'
 import ListPage from './features/list/ListPage'
@@ -24,7 +25,7 @@ export default function App() {
       const el = e.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (document.querySelector('.overlay')) return
+      if (document.querySelector('.overlay, .ctx-menu')) return
       if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {
         e.preventDefault()
         const t = createTask('Новая задача')
@@ -55,6 +56,7 @@ export default function App() {
         </Routes>
       </main>
       <TaskDrawer />
+      <TaskContextMenu />
       <ImageLightbox />
       <Toasts />
     </div>

@@ -3,6 +3,7 @@ import { CSS } from '@dnd-kit/utilities'
 import { Diamond } from 'lucide-react'
 import { useStore } from '../../store'
 import { Avatar, LabelChip, prio } from '../../components/ui'
+import { openTaskContextMenu, useActiveContextTaskId } from '../../components/TaskContextMenu'
 import type { Task } from '../../data/types'
 
 export default function TaskCard({
@@ -19,6 +20,7 @@ export default function TaskCard({
   dimmed?: boolean
 }) {
   const { profiles, labels, columns, milestones, checkpoints } = useStore()
+  const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
 
   const user = profiles.find((p) => p.id === task.assignee_id)
@@ -41,11 +43,18 @@ export default function TaskCard({
         (isDragging ? ' dragging' : '') +
         (overlay ? ' overlay' : '') +
         (highlighted ? ' highlighted' : '') +
-        (dimmed ? ' dimmed' : '')
+        (dimmed ? ' dimmed' : '') +
+        (!overlay && activeCtxId === task.id ? ' ctx-active' : '')
       }
       onClick={() => onOpen(task.id)}
       {...attributes}
       {...listeners}
+      onContextMenu={(e) => {
+        if (overlay) return
+        e.preventDefault()
+        e.stopPropagation()
+        openTaskContextMenu(task.id, e.clientX, e.clientY)
+      }}
     >
       {(tl.length > 0 || stage) && (
         <div className="card-top">
