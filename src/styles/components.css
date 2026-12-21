@@ -71,7 +71,7 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 .col-body { padding: 4px 8px 8px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; min-height: 40px; }
 .card {
   background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
-  display: flex; flex-direction: column; gap: 8px; cursor: grab; transition: border-color var(--t); touch-action: none;
+  display: flex; flex-direction: column; flex-shrink: 0; gap: 8px; cursor: grab; transition: border-color var(--t); touch-action: none;
 }
 .card:hover { border-color: var(--muted); }
 .card.dragging { opacity: 0.35; }
