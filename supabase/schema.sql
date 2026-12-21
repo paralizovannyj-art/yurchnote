@@ -103,6 +103,7 @@ create table public.notes (
   title text not null default 'Без названия',
   content text not null default '',
   icon text not null default '📄',
+  folder text not null default 'Общее',
   pinned boolean not null default false,
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now(),

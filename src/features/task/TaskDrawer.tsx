@@ -4,7 +4,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } 
 import { CSS } from '@dnd-kit/utilities'
 import { GripVertical, Link2, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, prio, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import type { Priority, Subtask, Task } from '../../data/types'
@@ -216,7 +216,7 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
           <div className="seg"><button className={!preview ? 'on' : ''} onClick={() => setPreview(false)}>Правка</button><button className={preview ? 'on' : ''} onClick={() => setPreview(true)}>Просмотр</button></div>
         </div>
         {preview
-          ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <MarkdownView>{desc}</MarkdownView> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
+          ? <div className="md" onDoubleClick={() => setPreview(false)}>{desc.trim() ? <MarkdownView onToggleCheckbox={(line) => { const next = toggleMarkdownCheckbox(desc, line); setDesc(next); patch('tasks', task.id, { description: next }) }}>{desc}</MarkdownView> : <span className="muted">Описания нет. Дважды кликните, чтобы добавить.</span>}</div>
           : <textarea ref={descRef} className="input" rows={5} placeholder="Поддерживается Markdown" value={desc} onChange={(e) => setDesc(e.target.value)} />}
       </div>
 

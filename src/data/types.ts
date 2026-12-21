@@ -22,7 +22,7 @@ export interface Task {
 export interface Subtask { id: string; task_id: string; title: string; done: boolean; position: number }
 export interface Comment { id: string; task_id: string; author_id: string | null; body: string; created_at: string }
 export interface Note {
-  id: string; title: string; content: string; icon: string; pinned: boolean
+  id: string; title: string; content: string; icon: string; folder: string; pinned: boolean
   updated_by: string | null; updated_at: string; created_at: string
 }
 

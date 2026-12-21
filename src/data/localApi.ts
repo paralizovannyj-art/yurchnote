@@ -1,6 +1,6 @@
 import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
-const DB_KEY = 'planner-demo-db-v3'
+const DB_KEY = 'planner-demo-db-v4'
 const USER_KEY = 'planner-demo-user'
 
 const now = () => new Date().toISOString()
@@ -64,12 +64,20 @@ function seed(): Snapshot {
   ]
   const notes = [
     {
-      id: 'n1', title: 'Дизайн-документ', icon: '🎮', pinned: true, updated_by: 'u1', updated_at: now(), created_at: now(),
-      content: '# Идея игры\n\nДинамичный платформер с акцентом на **ощущение от управления**.\n\n## Столпы\n\n- Быстрое управление\n- Чистый визуальный стиль\n- Короткие уровни по 2–3 минуты\n',
+      id: 'n1', title: 'Дизайн-документ ядра', icon: '🎮', folder: 'Геймдизайн', pinned: true, updated_by: 'u1', updated_at: now(), created_at: now(),
+      content: '# Идея игры\n\nДинамичный платформер с акцентом на **ощущение от управления**.\n\n## Чек-лист прототипа\n\n- [x] Выбрать базовую механику движения\n- [ ] Отполировать [[Управление персонажем]]\n- [ ] Сделать тестовый уровень с ловушками\n\n## Связанные задачи\n\nОсновной фокус сейчас на [[Управление персонажем]] и [[Настроить камеру]].\n',
     },
     {
-      id: 'n2', title: 'Референсы', icon: '🔗', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
-      content: '- Celeste\n- Super Meat Boy\n- Hollow Knight (атмосфера)\n',
+      id: 'n2', title: 'Мир и персонажи', icon: '📜', folder: 'Лор', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
+      content: '# Главный герой\n\nСтранник, умеющий ненадолго замедлять время.\n\n- [ ] Утвердить силуэт — см. [[Скетчи главного героя]]\n- [ ] Прописать 3 ключевых локации\n',
+    },
+    {
+      id: 'n3', title: 'Визуальные референсы', icon: '🎨', folder: 'Арт', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
+      content: '## Палитра и настроение\n\n- Celeste (читаемость силуэта)\n- Hollow Knight (глубина слоёв)\n- [[Скетчи главного героя]]\n',
+    },
+    {
+      id: 'n4', title: 'Архитектура движка', icon: '⚙️', folder: 'Техчасть', pinned: false, updated_by: 'u3', updated_at: now(), created_at: now(),
+      content: '## Физика и коллизии\n\n- [x] Настроить репозиторий\n- [ ] Починить баг [[Персонаж проваливается сквозь пол]]\n',
     },
   ]
   return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, notes }

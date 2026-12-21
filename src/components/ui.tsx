@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import ReactMarkdown from 'react-markdown'
 import { useSearchParams } from 'react-router-dom'
+export { MarkdownView, toggleMarkdownCheckbox } from './MarkdownView'
 import { useStore } from '../store'
 import type { Label, Priority, Profile } from '../data/types'
 
@@ -78,18 +78,6 @@ function useEsc(onClose: () => void) {
       if (i >= 0) escStack.splice(i, 1)
     }
   }, [])
-}
-
-export function MarkdownView({ children }: { children: string }) {
-  return (
-    <ReactMarkdown
-      components={{
-        a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
-      }}
-    >
-      {children}
-    </ReactMarkdown>
-  )
 }
 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {

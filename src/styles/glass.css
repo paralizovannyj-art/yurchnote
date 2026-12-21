@@ -658,3 +658,205 @@
   .avatar-pill span { display: none; }
   .avatar-pill { padding: 2px; }
 }
+
+/* ===== Прокачанные заметки для диздока (папки, сплит, чек-боксы, [[ссылки]]) ===== */
+.folder-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.folder-chips .filter-chip {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+.folder-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  transition: var(--t);
+}
+.folder-head:hover { color: var(--text); background: var(--hover); }
+.folder-head.static { cursor: default; }
+.folder-head.static:hover { background: transparent; color: var(--muted); }
+.folder-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-add { opacity: 0; transition: opacity var(--t); }
+.folder-head:hover .folder-add { opacity: 1; }
+
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.note-folder-sel { font-size: 12px; padding: 4px 10px; }
+.note-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--stroke);
+}
+.note-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+  transition: var(--t);
+}
+.tool-btn:hover { color: var(--text); background: var(--hover); border-color: var(--accent); }
+
+.wiki-suggest {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-radius: var(--r1);
+  background: var(--glass-strong);
+  border: 1px solid var(--accent);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+  animation: pop 140ms ease;
+}
+.wiki-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px 6px;
+}
+.wiki-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 13px;
+  text-align: left;
+  transition: var(--t);
+}
+.wiki-opt:hover, .wiki-opt.on { background: var(--accent-soft); color: var(--text); }
+.wiki-opt.create { color: var(--accent); font-weight: 500; }
+
+.note-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.note-body.split {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  min-height: 360px;
+}
+.note-textarea {
+  flex: 1;
+  width: 100%;
+  min-height: 340px;
+  border: 0;
+  background: transparent;
+  resize: none;
+  padding: 4px 0;
+  font-family: inherit;
+  line-height: 1.65;
+}
+.note-textarea:focus { outline: none; }
+.note-body.split .note-textarea {
+  padding-right: 16px;
+  border-right: 1px solid var(--stroke);
+}
+.note-preview {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+/* Кликабельные чек-боксы и ссылки [[на задачу]] в Markdown */
+.md li.task-li {
+  list-style: none;
+  margin-left: -20px;
+  padding-left: 24px;
+  position: relative;
+}
+.md-cb {
+  position: absolute;
+  left: 0;
+  top: 4px;
+  margin: 0;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.task-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px;
+  margin: 0 2px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  vertical-align: baseline;
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--highlight);
+  color: var(--text);
+  cursor: pointer;
+  transition: var(--t);
+}
+.task-ref:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.task-ref.done {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.task-ref-check {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #30d158;
+  color: #fff;
+  display: inline-grid;
+  place-items: center;
+}
+.task-ref.missing {
+  border-style: dashed;
+  color: var(--accent);
+}
+
+@media (max-width: 860px) {
+  .split-btn { display: none; }
+  .note-body.split { grid-template-columns: 1fr; }
+  .note-body.split .note-textarea { border-right: 0; padding-right: 0; border-bottom: 1px solid var(--stroke); padding-bottom: 12px; }
+}
