@@ -120,6 +120,9 @@ export function GlassAudioPlayer({
   const [duration, setDuration] = useState(0)
   const [loop, setLoop] = useState(false)
   const [muted, setMuted] = useState(false)
+  const [loadErr, setLoadErr] = useState(false)
+
+  useEffect(() => { setLoadErr(false) }, [src])
 
   const badge = mediaFormatBadge(src)
   const label = title?.trim() || 'Аудиофайл'
@@ -157,6 +160,7 @@ export function GlassAudioPlayer({
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
         onDurationChange={(e) => setDuration(e.currentTarget.duration)}
         onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+        onError={() => { if (!uploading) setLoadErr(true) }}
       />
 
       <button
@@ -183,9 +187,11 @@ export function GlassAudioPlayer({
           <span className="glass-media-time">
             {uploading
               ? 'Загрузка…'
-              : hasDuration
-                ? `${fmtTime(current)} / ${fmtTime(duration)}`
-                : fmtTime(current)}
+              : loadErr
+                ? 'Недоступно'
+                : hasDuration
+                  ? `${fmtTime(current)} / ${fmtTime(duration)}`
+                  : fmtTime(current)}
           </span>
         </span>
         <SeekBar
@@ -267,6 +273,9 @@ export function GlassVideoPlayer({
   const [loop, setLoop] = useState(true)
   const [muted, setMuted] = useState(false)
   const [speedIdx, setSpeedIdx] = useState(0)
+  const [loadErr, setLoadErr] = useState(false)
+
+  useEffect(() => { setLoadErr(false) }, [src])
 
   const speed = SPEEDS[speedIdx]
   const label = title?.trim() || 'Видеоклип'
@@ -319,6 +328,7 @@ export function GlassVideoPlayer({
         onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
         onDurationChange={(e) => setDuration(e.currentTarget.duration)}
         onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+        onError={() => { if (!uploading) setLoadErr(true) }}
       />
 
       {!playing && !uploading && (
@@ -365,7 +375,7 @@ export function GlassVideoPlayer({
         />
 
         <span className="glass-video-time">
-          {hasDuration ? `${fmtTime(current)} / ${fmtTime(duration)}` : fmtTime(current)}
+          {loadErr ? 'Недоступно' : hasDuration ? `${fmtTime(current)} / ${fmtTime(duration)}` : fmtTime(current)}
         </span>
 
         <button

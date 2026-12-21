@@ -4,6 +4,7 @@ import { Bell, CheckCheck, MessageSquare, Trash2, UserCheck, X } from 'lucide-re
 import { useStore } from '../store'
 import { Avatar, useEsc, useOpenTask } from './ui'
 import { relTime } from '../lib/dates'
+import { effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
 
 function Popover({
   anchor,
@@ -12,7 +13,7 @@ function Popover({
   anchor: HTMLButtonElement
   onClose: () => void
 }) {
-  const { me, notifications, profiles, tasks, patch, del } = useStore()
+  const { me, notifications, profiles, tasks, milestones, patch, del, toast } = useStore()
   const { open: openTask } = useOpenTask()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; bottom?: number }>({ left: 12, top: 64 })
@@ -109,23 +110,29 @@ function Popover({
             const actor = profiles.find((p) => p.id === n.actor_id)
             const task = tasks.find((t) => t.id === n.task_id)
             const isComment = n.type === 'comment'
+            const openFromNotif = () => {
+              if (!n.read) patch('notifications', n.id, { read: true })
+              if (!task) {
+                toast('Эта задача была удалена')
+                onClose()
+                return
+              }
+              const sid = effectiveTaskStageId(task, milestones)
+              if (sid) requestSwitchBoardStage(sid)
+              openTask(n.task_id)
+              onClose()
+            }
             return (
               <div
                 key={n.id}
                 role="button"
                 tabIndex={0}
                 className={'notif-item' + (!n.read ? ' unread' : '')}
-                onClick={() => {
-                  if (!n.read) patch('notifications', n.id, { read: true })
-                  openTask(n.task_id)
-                  onClose()
-                }}
+                onClick={openFromNotif}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
-                    if (!n.read) patch('notifications', n.id, { read: true })
-                    openTask(n.task_id)
-                    onClose()
+                    openFromNotif()
                   }
                 }}
               >

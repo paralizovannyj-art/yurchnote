@@ -9,6 +9,7 @@ import { Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Image, Plus, Se
 import { useStore, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
 import {
+  SELECT_STAGE_EVENT,
   createTask,
   effectiveTaskStageId,
   getStoredActiveStageId,
@@ -282,6 +283,17 @@ export default function BoardPage() {
     setStageId(nextId)
     setSelectedCpId(null)
   }, [activeStageId, activeStageIndex, stages])
+
+  useEffect(() => {
+    const onSelectEvent = (e: Event) => {
+      const nextId = (e as CustomEvent<string>).detail
+      if (nextId && stages.some((m) => m.id === nextId)) {
+        selectStage(nextId)
+      }
+    }
+    window.addEventListener(SELECT_STAGE_EVENT, onSelectEvent)
+    return () => window.removeEventListener(SELECT_STAGE_EVENT, onSelectEvent)
+  }, [stages, selectStage])
 
   useEffect(() => {
     if (stages.length < 2) return

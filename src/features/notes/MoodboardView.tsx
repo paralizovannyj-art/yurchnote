@@ -67,6 +67,8 @@ function MoodboardCard({
     id: item.id,
     disabled: overlay || !sortable,
   })
+  const [broken, setBroken] = useState(false)
+  useEffect(() => { setBroken(false) }, [item.src])
   const isVideo = mediaKindFromSrc(item.src) === 'video'
 
   return (
@@ -75,8 +77,13 @@ function MoodboardCard({
       style={{ transform: CSS.Transform.toString(transform), transition }}
       className={'mb-card' + (isDragging ? ' dragging' : '') + (overlay ? ' overlay' : '')}
     >
-      <div className={'mb-media fit-' + fit} onClick={onOpen}>
-        {isVideo ? (
+      <div className={'mb-media fit-' + fit} onClick={() => !broken && onOpen()}>
+        {broken ? (
+          <div className="mb-broken">
+            <ImagePlus size={20} />
+            <span>Не удалось загрузить</span>
+          </div>
+        ) : isVideo ? (
           <>
             <video
               src={item.src}
@@ -86,11 +93,18 @@ function MoodboardCard({
               preload="metadata"
               onMouseEnter={(e) => { void e.currentTarget.play().catch(() => {}) }}
               onMouseLeave={(e) => { e.currentTarget.pause(); e.currentTarget.currentTime = 0 }}
+              onError={() => setBroken(true)}
             />
             <span className="mb-video-pill"><Play size={10} />Видео</span>
           </>
         ) : (
-          <img src={item.src} alt={item.caption || 'Референс'} loading="lazy" draggable={false} />
+          <img
+            src={item.src}
+            alt={item.caption || 'Референс'}
+            loading="lazy"
+            draggable={false}
+            onError={() => setBroken(true)}
+          />
         )}
 
         <div className="mb-overlay-top" onClick={(e) => e.stopPropagation()}>

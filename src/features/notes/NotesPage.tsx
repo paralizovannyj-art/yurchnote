@@ -417,8 +417,10 @@ function Editor({
   const [showToc, setShowToc] = useState(true)
   const [headings, setHeadings] = useState<DocHeading[]>([])
   const [iconPicker, setIconPicker] = useState(false)
+  const [iconPos, setIconPos] = useState({ left: 24, top: 96 })
   const [confirm, setConfirm] = useState(false)
 
+  const iconBtnRef = useRef<HTMLButtonElement>(null)
   const titleRef = useRef<HTMLInputElement>(null)
   const editorApiRef = useRef<RichEditorHandle | null>(null)
   const deletedRef = useRef(false)
@@ -432,16 +434,27 @@ function Editor({
   useEffect(() => {
     if (!iconPicker) return
     const onDown = (e: MouseEvent) => {
-      if (!(e.target as HTMLElement).closest('.gdd-icon-wrap')) setIconPicker(false)
+      const target = e.target as HTMLElement
+      if (!target.closest('.gdd-icon-wrap') && !target.closest('.gdd-icon-popover')) setIconPicker(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setIconPicker(false)
+      }
     }
     window.addEventListener('mousedown', onDown)
-    return () => window.removeEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [iconPicker])
 
   const dirty = title !== note.title || content !== note.content || icon !== note.icon
 
   const flush = () => {
-    if (deletedRef.current) return
+    if (deletedRef.current || !useStore.getState().notes.some((n) => n.id === note.id)) return
     const cur = latestRef.current
     const cleanTitle = cur.title.trim() || 'Без названия'
     const cleanIcon = cur.icon || '📄'
@@ -578,22 +591,33 @@ function Editor({
             <div className="gdd-hero">
               <div className="gdd-icon-wrap">
                 <button
+                  ref={iconBtnRef}
                   type="button"
                   className="gdd-icon-btn"
                   disabled={locked}
-                  onClick={() => setIconPicker((v) => !v)}
+                  onClick={() => {
+                    if (!iconPicker && iconBtnRef.current) {
+                      const r = iconBtnRef.current.getBoundingClientRect()
+                      setIconPos({
+                        left: Math.max(12, Math.min(r.left, window.innerWidth - 324)),
+                        top: Math.max(12, Math.min(r.bottom + 8, window.innerHeight - 340)),
+                      })
+                    }
+                    setIconPicker((v) => !v)
+                  }}
                   title="Сменить иконку документа"
                 >
                   {icon || '📄'}
                 </button>
-                {iconPicker && !locked && (
-                  <div className="gdd-icon-popover glass">
+                {iconPicker && !locked && createPortal(
+                  <div className="gdd-icon-popover glass" style={{ left: iconPos.left, top: iconPos.top }}>
                     <EmojiPicker
                       value={icon}
                       onChange={(em) => { setIcon(em); setIconPicker(false) }}
                       onCustomChange={setIcon}
                     />
-                  </div>
+                  </div>,
+                  document.body,
                 )}
               </div>
 
@@ -706,7 +730,7 @@ function Editor({
       {confirm && (
         <ConfirmDialog
           text={`Заметка «${note.title}» будет удалена.`}
-          onConfirm={() => { deletedRef.current = true; del('notes', note.id) }}
+          onConfirm={() => { flush(); deletedRef.current = true; del('notes', note.id) }}
           onClose={() => setConfirm(false)}
         />
       )}

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Check, CheckCircle2, ChevronRight, Copy, Eye, Flag, Layers, Pencil, RotateCcw, Trash2, UserCheck, UserMinus,
 } from 'lucide-react'
 import { useStore, byPos } from '../store'
 import { Avatar, PRIORITIES, useEsc, useOpenTask } from './ui'
-import { createTask } from '../lib/tasks'
+import { createTask, effectiveTaskStageId } from '../lib/tasks'
 import type { Priority, Task } from '../data/types'
 
 interface CtxPayload {
@@ -76,6 +77,7 @@ function MenuInner({ task, x, y, onClose }: { task: Task; x: number; y: number; 
 
   const cols = [...columns].sort(byPos)
   const stages = [...milestones].sort(byPos)
+  const currentStageId = effectiveTaskStageId(task, stages)
   const doneCol = cols.find((c) => c.is_done)
   const activeCol = cols.find((c) => !c.is_done && c.title.toLowerCase().includes('работ')) ?? cols.find((c) => !c.is_done)
   const isDone = !!cols.find((c) => c.id === task.column_id)?.is_done
@@ -107,8 +109,10 @@ function MenuInner({ task, x, y, onClose }: { task: Task; x: number; y: number; 
   }
 
   const setStage = (stageId: string) => {
-    if (task.milestone_id !== stageId) {
+    if (currentStageId !== stageId) {
+      const st = stages.find((s) => s.id === stageId)
       patch('tasks', task.id, { milestone_id: stageId, checkpoint_id: null })
+      if (st) toast(`Задача перенесена в этап «${st.title}»`)
     }
     onClose()
   }
@@ -255,7 +259,7 @@ function MenuInner({ task, x, y, onClose }: { task: Task; x: number; y: number; 
                 <button key={st.id} type="button" className="ctx-item" role="menuitem" onClick={() => setStage(st.id)}>
                   <span className="dot" style={{ background: st.color }} />
                   <span style={{ flex: 1, textAlign: 'left' }}>{st.title}</span>
-                  {task.milestone_id === st.id && <Check size={13} />}
+                  {currentStageId === st.id && <Check size={13} />}
                 </button>
               ))}
             </div>
@@ -313,5 +317,8 @@ export function TaskContextMenu() {
   }, [])
 
   if (!payload || !task) return null
-  return <MenuInner key={`${task.id}-${payload.x}-${payload.y}`} task={task} x={payload.x} y={payload.y} onClose={close} />
+  return createPortal(
+    <MenuInner key={`${task.id}-${payload.x}-${payload.y}`} task={task} x={payload.x} y={payload.y} onClose={close} />,
+    document.body,
+  )
 }

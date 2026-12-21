@@ -1,7 +1,7 @@
 import type { JSONContent } from '@tiptap/react'
 import { mediaKindFromSrc } from '../../lib/media'
 
-const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:image|video|audio|application\/ogg)\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+)\)/g
+const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
 
 function parseImageAlt(rawAlt: string): { alt: string; width: number | null } {
   const m = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
@@ -43,7 +43,7 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
     else out.push({ type: 'text', text: t })
   }
 
-  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/g
+  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\n]+?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/gu
   let match: RegExpExecArray | null
   while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > i) pushText(text.slice(i, match.index))

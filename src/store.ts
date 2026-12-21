@@ -264,17 +264,21 @@ export const useStore = create<State>((set, get) => {
     patch(table, id, patch) {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
       if (!prev) return
+      const fullPatch =
+        table === 'tasks' && !('updated_at' in patch)
+          ? ({ ...patch, updated_at: new Date().toISOString() } as typeof patch)
+          : patch
       const prevAssignee = table === 'tasks' ? (prev as Task).assignee_id : null
-      apply({ table, type: 'UPDATE', row: { id, ...patch } as never })
-      if (table === 'tasks' && 'assignee_id' in patch) {
-        const nextAssignee = (patch as Partial<Task>).assignee_id
+      apply({ table, type: 'UPDATE', row: { id, ...fullPatch } as never })
+      if (table === 'tasks' && 'assignee_id' in fullPatch) {
+        const nextAssignee = (fullPatch as Partial<Task>).assignee_id
         if (nextAssignee && nextAssignee !== prevAssignee) {
           notify(nextAssignee, id, 'assigned')
         }
       }
-      if (table === 'tasks' && 'column_id' in patch) {
+      if (table === 'tasks' && 'column_id' in fullPatch) {
         const prevCol = get().columns.find((c) => c.id === (prev as Task).column_id)
-        const nextCol = get().columns.find((c) => c.id === (patch as Partial<Task>).column_id)
+        const nextCol = get().columns.find((c) => c.id === (fullPatch as Partial<Task>).column_id)
         if (prevCol && !prevCol.is_done && nextCol?.is_done) {
           const ts = Date.now()
           const doneColId = nextCol.id
@@ -293,7 +297,7 @@ export const useStore = create<State>((set, get) => {
           }, 1150)
         }
       }
-      api.update(table, id, patch).catch((err) => {
+      api.update(table, id, fullPatch).catch((err) => {
         apply({ table, type: 'UPDATE', row: prev as never })
         get().toast('Не удалось сохранить: ' + err.message)
       })

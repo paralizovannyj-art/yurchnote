@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, useEsc, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
-import { effectiveTaskStageId } from '../../lib/tasks'
+import { effectiveTaskStageId, requestSwitchBoardStage } from '../../lib/tasks'
 import { GAMEDEV_TEMPLATES, findMatchingLabelId, type GamedevTemplate } from '../../lib/templates'
 import type { Priority, Subtask, Task } from '../../data/types'
 
@@ -65,6 +66,8 @@ function Inner({
   onOpenOther: (id: string) => void
 }) {
   const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = useStore()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [title, setTitle] = useState(task.title)
   const [desc, setDesc] = useState(task.description)
   const [descUploading, setDescUploading] = useState(false)
@@ -256,7 +259,16 @@ function Inner({
                 </span>
               )}
               {stage && (
-                <span className="task-stage-pill">
+                <button
+                  type="button"
+                  className="task-stage-pill clickable"
+                  title="Открыть этот этап на доске"
+                  onClick={() => {
+                    requestSwitchBoardStage(stage.id)
+                    onClose()
+                    if (location.pathname !== '/') navigate('/')
+                  }}
+                >
                   <span className="dot" style={{ background: stage.color }} />
                   <span>{stage.title}</span>
                   {cp && (
@@ -266,7 +278,7 @@ function Inner({
                       <span>{cp.title}</span>
                     </>
                   )}
-                </span>
+                </button>
               )}
             </div>
             <div className="task-view-actions">
@@ -311,7 +323,13 @@ function Inner({
             <label>Описание</label>
             {task.description.trim() ? (
               <div className="task-view-desc md">
-                <MarkdownView>{task.description}</MarkdownView>
+                <MarkdownView
+                  onToggleCheckbox={(lineIdx) =>
+                    set({ description: toggleMarkdownCheckbox(task.description, lineIdx) })
+                  }
+                >
+                  {task.description}
+                </MarkdownView>
               </div>
             ) : (
               <div className="task-view-empty">Описание не добавлено</div>
@@ -327,12 +345,18 @@ function Inner({
               <div className="progress"><div style={{ width: (done / subs.length) * 100 + '%' }} /></div>
               <div className="sub-view-list">
                 {subs.map((s) => (
-                  <div key={s.id} className={'sub-view' + (s.done ? ' done' : '')}>
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={'sub-view' + (s.done ? ' done' : '')}
+                    onClick={() => patch('subtasks', s.id, { done: !s.done })}
+                    title={s.done ? 'Отметить невыполненной' : 'Отметить выполненной'}
+                  >
                     {s.done
                       ? <CheckCircle2 size={15} className="sub-view-icon done" />
                       : <Circle size={15} className="sub-view-icon" />}
                     <span>{s.title}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             </div>
@@ -584,7 +608,7 @@ function Inner({
       {confirm && (
         <ConfirmDialog
           text={`Задача «${task.title}» будет удалена вместе с подзадачами и комментариями.`}
-          onConfirm={() => { deletedRef.current = true; del('tasks', task.id); onClose() }}
+          onConfirm={() => { flushEdits(); deletedRef.current = true; del('tasks', task.id); onClose() }}
           onClose={() => setConfirm(false)}
         />
       )}
@@ -594,7 +618,13 @@ function Inner({
 
 export default function TaskDrawer() {
   const { openId, initialEdit, open, setEditParam, close } = useOpenTask()
+  const ready = useStore((s) => s.ready)
   const task = useStore((s) => s.tasks.find((t) => t.id === openId))
+
+  useEffect(() => {
+    if (ready && openId && !task) close()
+  }, [ready, openId, task, close])
+
   if (!openId || !task) return null
   return (
     <Inner

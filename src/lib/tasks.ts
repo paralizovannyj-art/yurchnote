@@ -3,7 +3,13 @@ import { uid } from './positions'
 import type { Milestone, Task } from '../data/types'
 
 const ACTIVE_STAGE_KEY = 'yurchnote-active-stage'
+export const SELECT_STAGE_EVENT = 'yurchnote-select-stage'
 let currentActiveStageId: string | null = null
+
+export function requestSwitchBoardStage(stageId: string): void {
+  setStoredActiveStageId(stageId)
+  window.dispatchEvent(new CustomEvent<string>(SELECT_STAGE_EVENT, { detail: stageId }))
+}
 
 export function getStoredActiveStageId(): string | null {
   if (currentActiveStageId) return currentActiveStageId
