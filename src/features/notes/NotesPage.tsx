@@ -1,27 +1,29 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  Bold, CheckSquare, ChevronDown, ChevronRight, Folder, Heading2, ImagePlus, Link2,
-  PanelLeftClose, PanelLeftOpen, Pin, PinOff, Plus, Search, Trash2,
+  DndContext, DragOverlay, PointerSensor, closestCenter, pointerWithin,
+  useDraggable, useDroppable, useSensor, useSensors,
+  type CollisionDetection, type DragEndEvent, type DragStartEvent,
+} from '@dnd-kit/core'
+import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import {
+  ArrowDown, ArrowUp, Bold, Check, CheckSquare, ChevronDown, ChevronRight, Copy,
+  FolderPlus, GripVertical, Heading2, ImagePlus, Link2, MoreHorizontal,
+  PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Plus, Search, Trash2,
 } from 'lucide-react'
-import { useStore } from '../../store'
-import { ConfirmDialog, EmptyState, MarkdownView, prio, toggleMarkdownCheckbox } from '../../components/ui'
+import { useStore, byPos } from '../../store'
+import { ConfirmDialog, EmptyState, MarkdownView, prio, toggleMarkdownCheckbox, useEsc } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { createTask } from '../../lib/tasks'
 import { useImageUpload } from '../../lib/imageUpload'
-import type { Note } from '../../data/types'
+import { DeleteFolderModal, FolderModal } from './FolderModal'
+import type { Note, NoteFolder } from '../../data/types'
 
 type ViewMode = 'edit' | 'split' | 'preview'
-
-const DEFAULT_FOLDERS: { name: string; icon: string }[] = [
-  { name: 'Геймдизайн', icon: '🎮' },
-  { name: 'Лор', icon: '📜' },
-  { name: 'Арт', icon: '🎨' },
-  { name: 'Техчасть', icon: '⚙️' },
-  { name: 'Звук', icon: '🎵' },
-  { name: 'Общее', icon: '📄' },
-]
-const folderIcon = (name: string) => DEFAULT_FOLDERS.find((f) => f.name === name)?.icon ?? '📁'
+type SidebarCtx =
+  | { kind: 'folder'; folderId: string; x: number; y: number }
+  | { kind: 'note'; noteId: string; x: number; y: number }
 
 function getInitialMode(): ViewMode {
   const saved = localStorage.getItem('notes-view-mode')
@@ -38,24 +40,330 @@ function detectWikiTrigger(text: string, cursor: number): { start: number; query
   return { start: lastOpen, query: afterOpen }
 }
 
-function Editor({
+function DraggableNoteItem({
   note,
-  allFolders,
-  listHidden,
-  onToggleList,
+  active,
+  showPin,
+  onSelect,
+  onContext,
 }: {
   note: Note
-  allFolders: string[]
+  active: boolean
+  showPin?: boolean
+  onSelect: () => void
+  onContext: (x: number, y: number) => void
+}) {
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: 'note:' + note.id })
+  return (
+    <div
+      ref={setNodeRef}
+      className={'note-item' + (active ? ' active' : '') + (isDragging ? ' dragging' : '')}
+      onClick={onSelect}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        onContext(e.clientX, e.clientY)
+      }}
+      {...attributes}
+      {...listeners}
+    >
+      <span>{note.icon}</span>
+      <span className="nt">{note.title}</span>
+      {showPin && <Pin size={12} />}
+    </div>
+  )
+}
+
+function SortableFolderGroup({
+  folder,
+  items,
+  isCollapsed,
+  currentId,
+  isDraggingNote,
+  onToggle,
+  onCreateNote,
+  onSelectNote,
+  onFolderMenu,
+  onNoteMenu,
+  onEditFolder,
+}: {
+  folder: NoteFolder
+  items: Note[]
+  isCollapsed: boolean
+  currentId?: string
+  isDraggingNote: boolean
+  onToggle: () => void
+  onCreateNote: () => void
+  onSelectNote: (id: string) => void
+  onFolderMenu: (x: number, y: number) => void
+  onNoteMenu: (noteId: string, x: number, y: number) => void
+  onEditFolder: () => void
+}) {
+  const { attributes, listeners, setNodeRef: setSortRef, transform, transition, isDragging } = useSortable({ id: 'folder:' + folder.id })
+  const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'drop-folder:' + folder.id, disabled: !isDraggingNote })
+
+  return (
+    <div
+      ref={setSortRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={'folder-group' + (isDragging ? ' dragging' : '') + (isOver ? ' drop-over' : '')}
+    >
+      <div ref={setDropRef} className="folder-drop-zone">
+        <div
+          className="folder-head"
+          onClick={onToggle}
+          onDoubleClick={(e) => { e.stopPropagation(); onEditFolder() }}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            e.stopPropagation()
+            onFolderMenu(e.clientX, e.clientY)
+          }}
+        >
+          <button
+            type="button"
+            className="folder-grip"
+            title="Перетащить папку"
+            onClick={(e) => e.stopPropagation()}
+            {...attributes}
+            {...listeners}
+          >
+            <GripVertical size={11} />
+          </button>
+          {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+          <span className="folder-icon">{folder.icon}</span>
+          <span className="dot" style={{ background: folder.color, width: 6, height: 6 }} />
+          <span className="folder-name">{folder.name}</span>
+          <span className="folder-cnt">{items.length}</span>
+          <div className="folder-actions" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="icon-btn sm"
+              onClick={onCreateNote}
+              title={`Новая заметка в «${folder.name}»`}
+            >
+              <Plus size={13} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn sm"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect()
+                onFolderMenu(r.right, r.bottom + 4)
+              }}
+              title="Управление папкой"
+            >
+              <MoreHorizontal size={13} />
+            </button>
+          </div>
+        </div>
+
+        {!isCollapsed && (
+          items.length > 0 ? (
+            items.map((n) => (
+              <DraggableNoteItem
+                key={n.id}
+                note={n}
+                active={currentId === n.id}
+                onSelect={() => onSelectNote(n.id)}
+                onContext={(x, y) => onNoteMenu(n.id, x, y)}
+              />
+            ))
+          ) : (
+            <button type="button" className="folder-empty" onClick={onCreateNote}>
+              <Plus size={12} />Пусто — создать заметку
+            </button>
+          )
+        )}
+      </div>
+    </div>
+  )
+}
+
+function DropSection({
+  id,
+  disabled,
+  children,
+}: {
+  id: string
+  disabled: boolean
+  children: (isOver: boolean) => React.ReactNode
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id, disabled })
+  return <div ref={setNodeRef} className={'folder-group' + (isOver ? ' drop-over' : '')}>{children(isOver)}</div>
+}
+
+function SidebarContextMenu({
+  ctx,
+  folders,
+  allCollapsed,
+  onClose,
+  onCreateNoteInFolder,
+  onEditFolder,
+  onMoveFolder,
+  onToggleCollapseAll,
+  onDeleteFolder,
+  onNewFolderForNote,
+  onDuplicateNote,
+}: {
+  ctx: SidebarCtx
+  folders: NoteFolder[]
+  allCollapsed: boolean
+  onClose: () => void
+  onCreateNoteInFolder: (folderId: string) => void
+  onEditFolder: (folder: NoteFolder) => void
+  onMoveFolder: (folderId: string, dir: -1 | 1) => void
+  onToggleCollapseAll: () => void
+  onDeleteFolder: (folder: NoteFolder) => void
+  onNewFolderForNote: (noteId: string) => void
+  onDuplicateNote: (note: Note) => void
+}) {
+  const { notes, patch, del, me } = useStore()
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState({ left: ctx.x, top: ctx.y })
+  const [confirmDel, setConfirmDel] = useState(false)
+
+  useEsc(onClose)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const pad = 12
+    const left = Math.max(pad, Math.min(ctx.x, window.innerWidth - el.offsetWidth - pad))
+    const top = Math.max(pad, Math.min(ctx.y, window.innerHeight - el.offsetHeight - pad))
+    setPos({ left, top })
+  }, [ctx.x, ctx.y])
+
+  useEffect(() => {
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onScroll = () => onClose()
+    const onResize = () => onClose()
+    window.addEventListener('mousedown', onDown, true)
+    window.addEventListener('scroll', onScroll, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      window.removeEventListener('mousedown', onDown, true)
+      window.removeEventListener('scroll', onScroll, true)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [onClose])
+
+  if (ctx.kind === 'folder') {
+    const folder = folders.find((f) => f.id === ctx.folderId)
+    if (!folder) return null
+    const idx = folders.findIndex((f) => f.id === folder.id)
+
+    return (
+      <div ref={ref} className="ctx-menu glass" role="menu" style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onCreateNoteInFolder(folder.id); onClose() }}>
+          <Plus size={14} /><span>Новая заметка в папке</span>
+        </button>
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onEditFolder(folder); onClose() }}>
+          <Pencil size={14} /><span>Изменить папку…</span>
+        </button>
+        <div className="ctx-sep" />
+        <button type="button" className="ctx-item" role="menuitem" disabled={idx <= 0} onClick={() => { onMoveFolder(folder.id, -1); onClose() }}>
+          <ArrowUp size={14} /><span>Переместить выше</span>
+        </button>
+        <button type="button" className="ctx-item" role="menuitem" disabled={idx >= folders.length - 1} onClick={() => { onMoveFolder(folder.id, 1); onClose() }}>
+          <ArrowDown size={14} /><span>Переместить ниже</span>
+        </button>
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onToggleCollapseAll(); onClose() }}>
+          {allCollapsed ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+          <span>{allCollapsed ? 'Развернуть все папки' : 'Свернуть все папки'}</span>
+        </button>
+        <div className="ctx-sep" />
+        <button type="button" className="ctx-item danger" role="menuitem" onClick={() => { onDeleteFolder(folder); onClose() }}>
+          <Trash2 size={14} /><span>Удалить папку</span>
+        </button>
+      </div>
+    )
+  }
+
+  const note = notes.find((n) => n.id === ctx.noteId)
+  if (!note) return null
+
+  const moveNoteTo = (folderId: string | null) => {
+    const f = folders.find((x) => x.id === folderId)
+    patch('notes', note.id, {
+      folder_id: folderId,
+      folder: f?.name ?? '',
+      updated_at: new Date().toISOString(),
+      updated_by: me?.id ?? null,
+    })
+    onClose()
+  }
+
+  return (
+    <div ref={ref} className="ctx-menu glass" role="menu" style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
+      <button
+        type="button"
+        className="ctx-item"
+        role="menuitem"
+        onClick={() => { patch('notes', note.id, { pinned: !note.pinned }); onClose() }}
+      >
+        {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+        <span>{note.pinned ? 'Открепить' : 'Закрепить'}</span>
+      </button>
+      <button type="button" className="ctx-item" role="menuitem" onClick={() => { onDuplicateNote(note); onClose() }}>
+        <Copy size={14} /><span>Дублировать заметку</span>
+      </button>
+      <div className="ctx-sep" />
+      <div className="ctx-section">
+        <span className="ctx-label">Переместить в папку</span>
+        {folders.map((f) => (
+          <button key={f.id} type="button" className="ctx-item" role="menuitem" onClick={() => moveNoteTo(f.id)}>
+            <span>{f.icon}</span>
+            <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{f.name}</span>
+            {note.folder_id === f.id && <Check size={13} />}
+          </button>
+        ))}
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => moveNoteTo(null)}>
+          <span>📄</span>
+          <span style={{ flex: 1 }}>Без папки</span>
+          {!note.folder_id && <Check size={13} />}
+        </button>
+        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onNewFolderForNote(note.id); onClose() }}>
+          <FolderPlus size={14} /><span>Новая папка…</span>
+        </button>
+      </div>
+      <div className="ctx-sep" />
+      <button
+        type="button"
+        className={'ctx-item danger' + (confirmDel ? ' confirming' : '')}
+        role="menuitem"
+        onClick={() => {
+          if (!confirmDel) { setConfirmDel(true); return }
+          del('notes', note.id)
+          onClose()
+        }}
+      >
+        <Trash2 size={14} />
+        <span>{confirmDel ? 'Точно удалить? Нажмите ещё раз' : 'Удалить заметку'}</span>
+      </button>
+    </div>
+  )
+}
+
+function Editor({
+  note,
+  folders,
+  listHidden,
+  onToggleList,
+  onCreateFolderForNote,
+}: {
+  note: Note
+  folders: NoteFolder[]
   listHidden: boolean
   onToggleList: () => void
+  onCreateFolderForNote: (noteId: string) => void
 }) {
   const { patch, del, profiles, tasks, me } = useStore()
   const [title, setTitle] = useState(note.title)
   const [content, setContent] = useState(note.content)
   const [icon, setIcon] = useState(note.icon)
   const [mode, setMode] = useState<ViewMode>(getInitialMode)
-  const [customFolder, setCustomFolder] = useState(false)
-  const [customFolderName, setCustomFolderName] = useState('')
   const [wiki, setWiki] = useState<{ start: number; end: number; query: string } | null>(null)
   const [wikiIdx, setWikiIdx] = useState(0)
   const [confirm, setConfirm] = useState(false)
@@ -195,7 +503,6 @@ function Editor({
       }
     }
 
-    // Smart checklist continuation on Enter
     if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
       const el = e.currentTarget
       const pos = el.selectionStart
@@ -233,15 +540,8 @@ function Editor({
     })
   }
 
-  const applyCustomFolder = () => {
-    const name = customFolderName.trim()
-    if (name) patch('notes', note.id, { folder: name, updated_at: new Date().toISOString(), updated_by: me?.id ?? null })
-    setCustomFolder(false)
-    setCustomFolderName('')
-  }
-
   const who = profiles.find((p) => p.id === note.updated_by)
-  const noteFolder = note.folder || 'Общее'
+  const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
   const showEditor = mode === 'edit' || mode === 'split'
   const showPreview = mode === 'preview' || mode === 'split'
 
@@ -259,36 +559,26 @@ function Editor({
         <input ref={iconRef} className="icon-input" value={icon} maxLength={4} onChange={(e) => setIcon(e.target.value)} />
         <input ref={titleRef} className="title-input" placeholder="Без названия" value={title} onChange={(e) => setTitle(e.target.value)} />
 
-        {customFolder ? (
-          <div className="edit-row" style={{ gap: 4 }}>
-            <input
-              className="input"
-              style={{ width: 130, padding: '4px 8px', fontSize: 12 }}
-              autoFocus
-              placeholder="Название папки"
-              value={customFolderName}
-              onChange={(e) => setCustomFolderName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') applyCustomFolder()
-                if (e.key === 'Escape') { setCustomFolder(false); setCustomFolderName('') }
-              }}
-              onBlur={applyCustomFolder}
-            />
-          </div>
-        ) : (
-          <select
-            className="select inline note-folder-sel"
-            value={noteFolder}
-            onChange={(e) => {
-              if (e.target.value === '__custom__') { setCustomFolder(true); return }
-              patch('notes', note.id, { folder: e.target.value, updated_at: new Date().toISOString(), updated_by: me?.id ?? null })
-            }}
-            title="Категория заметки"
-          >
-            {allFolders.map((f) => <option key={f} value={f}>{folderIcon(f)} {f}</option>)}
-            <option value="__custom__">+ Своя папка…</option>
-          </select>
-        )}
+        <select
+          className="select inline note-folder-sel"
+          value={validFolderId}
+          onChange={(e) => {
+            if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
+            const nextId = e.target.value || null
+            const nextFolder = folders.find((f) => f.id === nextId)
+            patch('notes', note.id, {
+              folder_id: nextId,
+              folder: nextFolder?.name ?? '',
+              updated_at: new Date().toISOString(),
+              updated_by: me?.id ?? null,
+            })
+          }}
+          title="Папка заметки"
+        >
+          <option value="">📄 Без папки</option>
+          {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
+          <option value="__new__">+ Новая папка…</option>
+        </select>
 
         <div className="seg">
           <button type="button" className={mode === 'edit' ? 'on' : ''} onClick={() => changeMode('edit')}>Правка</button>
@@ -402,136 +692,361 @@ function Editor({
 }
 
 export default function NotesPage() {
-  const { notes, add, me } = useStore()
+  const { notes, note_folders, add, patch, del, me, toast } = useStore()
   const [q, setQ] = useState('')
-  const [folderFilter, setFolderFilter] = useState('')
+  const [folderFilter, setFolderFilter] = useState<string>('') // '' = all, '__none__' = uncategorized, or folder.id
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
   const [listHidden, setListHidden] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
+  const [folderModal, setFolderModal] = useState<{ folder: NoteFolder | null; assignNoteId?: string } | null>(null)
+  const [deletingFolder, setDeletingFolder] = useState<NoteFolder | null>(null)
+  const [ctx, setCtx] = useState<SidebarCtx | null>(null)
+  const [dragId, setDragId] = useState<string | null>(null)
 
-  const allFolders = useMemo(() => {
-    const set = new Set(DEFAULT_FOLDERS.map((f) => f.name))
-    notes.forEach((n) => set.add(n.folder || 'Общее'))
-    return [...set]
-  }, [notes])
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const folders = useMemo(() => [...note_folders].sort(byPos), [note_folders])
+  const folderIdSet = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
+
+  const isDraggingNote = !!dragId && dragId.startsWith('note:')
+  const dragNote = isDraggingNote ? notes.find((n) => n.id === dragId.slice(5)) : undefined
+  const dragFolder = dragId?.startsWith('folder:') ? folders.find((f) => f.id === dragId.slice(7)) : undefined
+
+  const collisionDetection: CollisionDetection = (args) => {
+    const activeId = String(args.active.id)
+    if (activeId.startsWith('folder:')) {
+      const folderContainers = args.droppableContainers.filter((c) => String(c.id).startsWith('folder:'))
+      return closestCenter({ ...args, droppableContainers: folderContainers })
+    }
+    const dropContainers = args.droppableContainers.filter((c) => {
+      const id = String(c.id)
+      return id.startsWith('drop-folder:') || id === 'drop-pinned'
+    })
+    return pointerWithin({ ...args, droppableContainers: dropContainers })
+  }
+
+  const effectiveFolderId = (n: Note) => (n.folder_id && folderIdSet.has(n.folder_id) ? n.folder_id : null)
 
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase()
     return notes
-      .filter((n) =>
-        (!folderFilter || (n.folder || 'Общее') === folderFilter) &&
-        (!query || (n.title + ' ' + n.content + ' ' + (n.folder || '')).toLowerCase().includes(query)),
-      )
+      .filter((n) => {
+        const fid = effectiveFolderId(n)
+        const folderObj = fid ? folders.find((f) => f.id === fid) : undefined
+        const matchesFilter =
+          !folderFilter ||
+          (folderFilter === '__none__' ? fid === null : fid === folderFilter)
+        const matchesQuery =
+          !query ||
+          (n.title + ' ' + n.content + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
+        return matchesFilter && matchesQuery
+      })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at))
-  }, [notes, q, folderFilter])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notes, q, folderFilter, folders, folderIdSet])
 
   const pinnedNotes = useMemo(() => filtered.filter((n) => n.pinned), [filtered])
+  const uncategorizedAll = useMemo(() => notes.filter((n) => effectiveFolderId(n) === null), [notes, folderIdSet]) // eslint-disable-line react-hooks/exhaustive-deps
+  const uncategorizedVisible = useMemo(() => filtered.filter((n) => !n.pinned && effectiveFolderId(n) === null), [filtered, folderIdSet]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const groupedFolders = useMemo(() => {
+  const notesByFolder = useMemo(() => {
     const map = new Map<string, Note[]>()
     for (const n of filtered) {
       if (n.pinned) continue
-      const f = n.folder || 'Общее'
-      const arr = map.get(f) ?? []
+      const fid = effectiveFolderId(n)
+      if (!fid) continue
+      const arr = map.get(fid) ?? []
       arr.push(n)
-      map.set(f, arr)
+      map.set(fid, arr)
     }
-    const order = folderFilter ? [folderFilter] : allFolders.filter((f) => map.has(f) || DEFAULT_FOLDERS.slice(0, 4).some((d) => d.name === f))
-    return order.map((name) => ({ name, items: map.get(name) ?? [] }))
-  }, [filtered, allFolders, folderFilter])
+    return map
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filtered, folderIdSet])
+
+  const visibleFolders = useMemo(() => {
+    if (folderFilter === '__none__') return []
+    if (folderFilter) return folders.filter((f) => f.id === folderFilter)
+    return folders
+  }, [folders, folderFilter])
 
   const current = notes.find((n) => n.id === sel) ?? filtered[0]
 
-  const createInFolder = (folder = folderFilter || 'Геймдизайн') => {
+  const createNote = (folderId?: string | null) => {
+    const targetId = folderId !== undefined
+      ? folderId
+      : (folderFilter && folderFilter !== '__none__' ? folderFilter : folders[0]?.id ?? null)
+    const folderObj = targetId ? folders.find((f) => f.id === targetId) : undefined
     const now = new Date().toISOString()
     const id = uid()
     add('notes', {
       id,
       title: 'Без названия',
       content: '',
-      icon: folderIcon(folder),
-      folder,
+      icon: folderObj?.icon ?? '📄',
+      folder: folderObj?.name ?? '',
+      folder_id: folderObj?.id ?? null,
       pinned: false,
       updated_by: me?.id ?? null,
       updated_at: now,
       created_at: now,
     })
     setSel(id)
-    setCollapsedFolders((prev) => ({ ...prev, [folder]: false }))
+    if (folderObj) setCollapsedFolders((prev) => ({ ...prev, [folderObj.id]: false }))
+  }
+
+  const duplicateNote = (note: Note) => {
+    const now = new Date().toISOString()
+    const id = uid()
+    add('notes', {
+      ...note,
+      id,
+      title: note.title + ' (копия)',
+      pinned: false,
+      updated_by: me?.id ?? null,
+      updated_at: now,
+      created_at: now,
+    })
+    setSel(id)
+    toast('Заметка дублирована')
+  }
+
+  const requestDeleteFolder = (folder: NoteFolder) => {
+    const count = notes.filter((n) => n.folder_id === folder.id).length
+    if (count === 0) {
+      del('note_folders', folder.id)
+      if (folderFilter === folder.id) setFolderFilter('')
+      toast(`Папка «${folder.name}» удалена`)
+      return
+    }
+    setDeletingFolder(folder)
+  }
+
+  const moveFolderOrder = (folderId: string, dir: -1 | 1) => {
+    const i = folders.findIndex((f) => f.id === folderId)
+    const j = i + dir
+    if (i < 0 || j < 0 || j >= folders.length) return
+    const next = arrayMove(folders, i, j)
+    next.forEach((f, idx) => {
+      if (f.position !== idx + 1) patch('note_folders', f.id, { position: idx + 1 })
+    })
+  }
+
+  const allCollapsed = folders.length > 0 && folders.every((f) => collapsedFolders[f.id])
+  const toggleCollapseAll = () => {
+    const next: Record<string, boolean> = {}
+    folders.forEach((f) => { next[f.id] = !allCollapsed })
+    setCollapsedFolders(next)
+  }
+
+  const onDragEnd = (e: DragEndEvent) => {
+    setDragId(null)
+    const { active, over } = e
+    if (!over) return
+    const activeId = String(active.id)
+    const overId = String(over.id)
+
+    if (activeId.startsWith('folder:') && overId.startsWith('folder:')) {
+      const fromId = activeId.slice(7)
+      const toId = overId.slice(7)
+      if (fromId === toId) return
+      const from = folders.findIndex((f) => f.id === fromId)
+      const to = folders.findIndex((f) => f.id === toId)
+      if (from < 0 || to < 0) return
+      const moved = arrayMove(folders, from, to)
+      moved.forEach((f, idx) => {
+        if (f.position !== idx + 1) patch('note_folders', f.id, { position: idx + 1 })
+      })
+      return
+    }
+
+    if (activeId.startsWith('note:')) {
+      const noteId = activeId.slice(5)
+      const note = notes.find((n) => n.id === noteId)
+      if (!note) return
+      if (overId === 'drop-pinned') {
+        if (!note.pinned) {
+          patch('notes', note.id, { pinned: true })
+          toast('Заметка закреплена')
+        }
+        return
+      }
+      if (overId.startsWith('drop-folder:')) {
+        const target = overId.slice(12)
+        const nextFolderId = target === 'none' ? null : target
+        const targetFolder = nextFolderId ? folders.find((f) => f.id === nextFolderId) : undefined
+        if (note.folder_id !== nextFolderId || note.pinned) {
+          patch('notes', note.id, {
+            folder_id: nextFolderId,
+            folder: targetFolder?.name ?? '',
+            pinned: false,
+            updated_at: new Date().toISOString(),
+            updated_by: me?.id ?? null,
+          })
+          if (targetFolder) setCollapsedFolders((p) => ({ ...p, [targetFolder.id]: false }))
+          toast(targetFolder ? `Перенесено в «${targetFolder.name}»` : 'Перенесено в «Без папки»')
+        }
+      }
+    }
   }
 
   return (
     <>
       <div className="page-head">
         <h1>Заметки</h1>
-        <button type="button" className="btn primary" onClick={() => createInFolder()}>
+        <button type="button" className="btn" onClick={() => setFolderModal({ folder: null })}>
+          <FolderPlus size={15} />Папка
+        </button>
+        <button type="button" className="btn primary" onClick={() => createNote()}>
           <Plus size={15} />Заметка
         </button>
       </div>
+
       <div className="page-body">
         <div className="notes">
           {!listHidden && (
-            <div className="notes-list">
-              <div className="search" style={{ marginBottom: 6 }}>
+            <div className="notes-list-wrap">
+              <div className="search" style={{ marginBottom: 8 }}>
                 <Search size={14} />
                 <input data-search className="input" style={{ width: '100%' }} placeholder="Поиск ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
               </div>
 
               <div className="folder-chips">
-                <button type="button" className={'filter-chip' + (!folderFilter ? ' on' : '')} onClick={() => setFolderFilter('')}>Все</button>
-                {allFolders.filter((f) => notes.some((n) => (n.folder || 'Общее') === f) || DEFAULT_FOLDERS.slice(0, 4).some((d) => d.name === f)).map((f) => (
+                <button type="button" className={'filter-chip' + (!folderFilter ? ' on' : '')} onClick={() => setFolderFilter('')}>
+                  Все
+                </button>
+                {folders.map((f) => (
                   <button
-                    key={f}
+                    key={f.id}
                     type="button"
-                    className={'filter-chip' + (folderFilter === f ? ' on' : '')}
-                    onClick={() => setFolderFilter(folderFilter === f ? '' : f)}
+                    className={'filter-chip' + (folderFilter === f.id ? ' on' : '')}
+                    onClick={() => setFolderFilter(folderFilter === f.id ? '' : f.id)}
                   >
-                    {f}
+                    <span className="dot" style={{ background: f.color, width: 6, height: 6 }} />
+                    {f.name}
                   </button>
                 ))}
+                {uncategorizedAll.length > 0 && (
+                  <button
+                    type="button"
+                    className={'filter-chip' + (folderFilter === '__none__' ? ' on' : '')}
+                    onClick={() => setFolderFilter(folderFilter === '__none__' ? '' : '__none__')}
+                  >
+                    Без папки
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="filter-chip folder-chip-add"
+                  onClick={() => setFolderModal({ folder: null })}
+                  title="Создать папку"
+                  aria-label="Создать папку"
+                >
+                  <Plus size={11} />
+                </button>
               </div>
 
-              {pinnedNotes.length > 0 && (
-                <div className="folder-group">
-                  <div className="folder-head static">
-                    <Pin size={12} /><span>Закреплённые</span><span className="muted">{pinnedNotes.length}</span>
-                  </div>
-                  {pinnedNotes.map((n) => (
-                    <div key={n.id} className={'note-item' + (current?.id === n.id ? ' active' : '')} onClick={() => setSel(n.id)}>
-                      <span>{n.icon}</span><span className="nt">{n.title}</span><Pin size={12} />
-                    </div>
-                  ))}
-                </div>
-              )}
+              <DndContext
+                sensors={sensors}
+                collisionDetection={collisionDetection}
+                onDragStart={(e: DragStartEvent) => setDragId(String(e.active.id))}
+                onDragEnd={onDragEnd}
+                onDragCancel={() => setDragId(null)}
+              >
+                <div className="notes-list">
+                  {(pinnedNotes.length > 0 || isDraggingNote) && (
+                    <DropSection id="drop-pinned" disabled={!isDraggingNote}>
+                      {() => (
+                        <>
+                          <div className="folder-head static">
+                            <Pin size={12} /><span>Закреплённые</span><span className="folder-cnt">{pinnedNotes.length}</span>
+                          </div>
+                          {pinnedNotes.map((n) => (
+                            <DraggableNoteItem
+                              key={n.id}
+                              note={n}
+                              active={current?.id === n.id}
+                              showPin
+                              onSelect={() => setSel(n.id)}
+                              onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
+                            />
+                          ))}
+                        </>
+                      )}
+                    </DropSection>
+                  )}
 
-              {groupedFolders.map(({ name, items }) => {
-                const isCollapsed = !!collapsedFolders[name]
-                return (
-                  <div key={name} className="folder-group">
-                    <div className="folder-head" onClick={() => setCollapsedFolders((p) => ({ ...p, [name]: !p[name] }))}>
-                      {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                      <Folder size={13} />
-                      <span className="folder-name">{name}</span>
-                      <span className="muted">{items.length}</span>
-                      <button
-                        type="button"
-                        className="icon-btn sm folder-add"
-                        onClick={(e) => { e.stopPropagation(); createInFolder(name) }}
-                        title={`Новая заметка в «${name}»`}
-                      >
-                        <Plus size={13} />
-                      </button>
-                    </div>
-                    {!isCollapsed && items.map((n) => (
-                      <div key={n.id} className={'note-item' + (current?.id === n.id ? ' active' : '')} onClick={() => setSel(n.id)}>
-                        <span>{n.icon}</span><span className="nt">{n.title}</span>
-                      </div>
+                  <SortableContext items={visibleFolders.map((f) => 'folder:' + f.id)} strategy={verticalListSortingStrategy}>
+                    {visibleFolders.map((f) => (
+                      <SortableFolderGroup
+                        key={f.id}
+                        folder={f}
+                        items={notesByFolder.get(f.id) ?? []}
+                        isCollapsed={!!collapsedFolders[f.id]}
+                        currentId={current?.id}
+                        isDraggingNote={isDraggingNote}
+                        onToggle={() => setCollapsedFolders((p) => ({ ...p, [f.id]: !p[f.id] }))}
+                        onCreateNote={() => createNote(f.id)}
+                        onSelectNote={setSel}
+                        onFolderMenu={(x, y) => setCtx({ kind: 'folder', folderId: f.id, x, y })}
+                        onNoteMenu={(noteId, x, y) => setCtx({ kind: 'note', noteId, x, y })}
+                        onEditFolder={() => setFolderModal({ folder: f })}
+                      />
                     ))}
-                  </div>
-                )
-              })}
+                  </SortableContext>
 
-              {filtered.length === 0 && <div className="muted" style={{ padding: 8 }}>Заметок не найдено</div>}
+                  {(uncategorizedVisible.length > 0 || folderFilter === '__none__' || isDraggingNote) && (
+                    <DropSection id="drop-folder:none" disabled={!isDraggingNote}>
+                      {() => {
+                        const isCollapsed = !!collapsedFolders['__none__']
+                        return (
+                          <>
+                            <div className="folder-head" onClick={() => setCollapsedFolders((p) => ({ ...p, __none__: !p.__none__ }))}>
+                              {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                              <span className="folder-icon">📄</span>
+                              <span className="folder-name">Без папки</span>
+                              <span className="folder-cnt">{uncategorizedVisible.length}</span>
+                              <div className="folder-actions" onClick={(e) => e.stopPropagation()}>
+                                <button type="button" className="icon-btn sm" onClick={() => createNote(null)} title="Новая заметка без папки">
+                                  <Plus size={13} />
+                                </button>
+                              </div>
+                            </div>
+                            {!isCollapsed && uncategorizedVisible.map((n) => (
+                              <DraggableNoteItem
+                                key={n.id}
+                                note={n}
+                                active={current?.id === n.id}
+                                onSelect={() => setSel(n.id)}
+                                onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
+                              />
+                            ))}
+                          </>
+                        )
+                      }}
+                    </DropSection>
+                  )}
+
+                  {folders.length === 0 && filtered.length === 0 && (
+                    <div className="muted" style={{ padding: 10, fontSize: 12 }}>
+                      Создайте папку или первую заметку
+                    </div>
+                  )}
+                </div>
+
+                <DragOverlay>
+                  {dragNote ? (
+                    <div className="note-item drag-overlay glass">
+                      <span>{dragNote.icon}</span>
+                      <span className="nt">{dragNote.title}</span>
+                    </div>
+                  ) : dragFolder ? (
+                    <div className="folder-head drag-overlay glass">
+                      <span className="folder-icon">{dragFolder.icon}</span>
+                      <span className="dot" style={{ background: dragFolder.color, width: 6, height: 6 }} />
+                      <span className="folder-name">{dragFolder.name}</span>
+                    </div>
+                  ) : null}
+                </DragOverlay>
+              </DndContext>
             </div>
           )}
 
@@ -539,17 +1054,65 @@ export default function NotesPage() {
             <Editor
               key={current.id}
               note={current}
-              allFolders={allFolders}
+              folders={folders}
               listHidden={listHidden}
               onToggleList={() => setListHidden((h) => !h)}
+              onCreateFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
             />
           ) : (
             <div style={{ flex: 1 }}>
-              <EmptyState>Создайте первую заметку: диздок, лор, арт-референсы или техдокументацию.</EmptyState>
+              <EmptyState>Создайте первую заметку или организуйте разделы в папках слева.</EmptyState>
             </div>
           )}
         </div>
       </div>
+
+      {ctx && (
+        <SidebarContextMenu
+          ctx={ctx}
+          folders={folders}
+          allCollapsed={allCollapsed}
+          onClose={() => setCtx(null)}
+          onCreateNoteInFolder={(fid) => createNote(fid)}
+          onEditFolder={(f) => setFolderModal({ folder: f })}
+          onMoveFolder={moveFolderOrder}
+          onToggleCollapseAll={toggleCollapseAll}
+          onDeleteFolder={requestDeleteFolder}
+          onNewFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
+          onDuplicateNote={duplicateNote}
+        />
+      )}
+
+      {folderModal && (
+        <FolderModal
+          folder={folderModal.folder}
+          onClose={() => setFolderModal(null)}
+          onCreated={(newFolderId) => {
+            if (folderModal.assignNoteId) {
+              const target = useStore.getState().note_folders.find((f) => f.id === newFolderId)
+              patch('notes', folderModal.assignNoteId, {
+                folder_id: newFolderId,
+                folder: target?.name ?? '',
+                updated_at: new Date().toISOString(),
+                updated_by: me?.id ?? null,
+              })
+            }
+          }}
+          onRequestDelete={requestDeleteFolder}
+        />
+      )}
+
+      {deletingFolder && (
+        <DeleteFolderModal
+          folder={deletingFolder}
+          noteCount={notes.filter((n) => n.folder_id === deletingFolder.id).length}
+          otherFolders={folders.filter((f) => f.id !== deletingFolder.id)}
+          onClose={() => {
+            if (folderFilter === deletingFolder.id) setFolderFilter('')
+            setDeletingFolder(null)
+          }}
+        />
+      )}
     </>
   )
 }

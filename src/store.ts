@@ -171,6 +171,7 @@ export const useStore = create<State>((set, get) => {
       const prevCheckpoints = table === 'milestones' ? get().checkpoints.filter((c) => c.milestone_id === id) : []
       const prevCpTaskIds = table === 'checkpoints' ? get().tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id) : []
       const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
+      const prevFolderNoteIds = table === 'note_folders' ? get().notes.filter((n) => n.folder_id === id).map((n) => n.id) : []
       apply({ table, type: 'DELETE', row: { id } })
       if (table === 'tasks') {
         set((s) => ({
@@ -187,6 +188,10 @@ export const useStore = create<State>((set, get) => {
       } else if (table === 'checkpoints' && prevCpTaskIds.length) {
         set((s) => ({
           tasks: s.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t)),
+        }))
+      } else if (table === 'note_folders' && prevFolderNoteIds.length) {
+        set((s) => ({
+          notes: s.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n)),
         }))
       }
       api.remove(table, id).catch((err) => {
@@ -208,6 +213,10 @@ export const useStore = create<State>((set, get) => {
         if (prevCpTaskIds.length) {
           const ids = new Set(prevCpTaskIds)
           set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, checkpoint_id: id } : t)) }))
+        }
+        if (prevFolderNoteIds.length) {
+          const ids = new Set(prevFolderNoteIds)
+          set((s) => ({ notes: s.notes.map((n) => (ids.has(n.id) ? { ...n, folder_id: id } : n)) }))
         }
         get().toast('Не удалось удалить: ' + err.message)
       })

@@ -98,12 +98,22 @@ create table public.comments (
   created_at timestamptz not null default now()
 );
 
+create table public.note_folders (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  icon text not null default '📁',
+  color text not null default '#8b5cf6',
+  position double precision not null default 0,
+  created_at timestamptz not null default now()
+);
+
 create table public.notes (
   id uuid primary key default gen_random_uuid(),
   title text not null default 'Без названия',
   content text not null default '',
   icon text not null default '📄',
   folder text not null default 'Общее',
+  folder_id uuid references public.note_folders(id) on delete set null,
   pinned boolean not null default false,
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now(),
@@ -117,7 +127,7 @@ revoke all on all tables in schema public from public, anon, authenticated;
 do $$
 declare t text;
 begin
-  foreach t in array array['profiles','columns','labels','milestones','checkpoints','tasks','subtasks','comments','notes'] loop
+  foreach t in array array['profiles','columns','labels','milestones','checkpoints','tasks','subtasks','comments','note_folders','notes'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('create policy "team_all" on public.%I for all to authenticated using (true) with check (true)', t);
     execute format('grant select, insert, update, delete on public.%I to authenticated, service_role', t);
@@ -141,6 +151,7 @@ create index if not exists subtasks_task_id_idx on public.subtasks (task_id);
 create index if not exists comments_task_id_idx on public.comments (task_id);
 create index if not exists comments_author_id_idx on public.comments (author_id);
 create index if not exists notes_updated_by_idx on public.notes (updated_by);
+create index if not exists notes_folder_id_idx on public.notes (folder_id);
 
 -- Начальные колонки и метки
 insert into public.columns (title, position, is_done) values
@@ -156,6 +167,11 @@ insert into public.labels (name, color) values
   ('Код', '#0a84ff'),
   ('Звук', '#ff9f0a'),
   ('Баг', '#ff453a');
+
+insert into public.note_folders (name, icon, color, position) values
+  ('Геймдизайн', '🎮', '#8b5cf6', 1),
+  ('Арт и мир', '🎨', '#ec4899', 2),
+  ('Техчасть', '⚙️', '#0a84ff', 3);
 
 -- Хранилище изображений и GIF (Supabase Storage)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

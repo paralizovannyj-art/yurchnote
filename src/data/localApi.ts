@@ -1,6 +1,6 @@
 import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
-const DB_KEY = 'planner-demo-db-v5'
+const DB_KEY = 'planner-demo-db-v6'
 const USER_KEY = 'planner-demo-user'
 
 const now = () => new Date().toISOString()
@@ -62,21 +62,27 @@ function seed(): Snapshot {
   const comments = [
     { id: 'k1', task_id: 't3', author_id: 'u2', body: 'Прыжок пока слишком «плавающий», надо усилить гравитацию.', created_at: now() },
   ]
+  const note_folders: Snapshot['note_folders'] = [
+    { id: 'nf1', name: 'Геймдизайн', icon: '🎮', color: '#8b5cf6', position: 1, created_at: now() },
+    { id: 'nf2', name: 'Лор', icon: '📜', color: '#f59e0b', position: 2, created_at: now() },
+    { id: 'nf3', name: 'Арт', icon: '🎨', color: '#ec4899', position: 3, created_at: now() },
+    { id: 'nf4', name: 'Техчасть', icon: '⚙️', color: '#0a84ff', position: 4, created_at: now() },
+  ]
   const notes = [
     {
-      id: 'n1', title: 'Дизайн-документ ядра', icon: '🎮', folder: 'Геймдизайн', pinned: true, updated_by: 'u1', updated_at: now(), created_at: now(),
+      id: 'n1', title: 'Дизайн-документ ядра', icon: '🎮', folder: 'Геймдизайн', folder_id: 'nf1', pinned: true, updated_by: 'u1', updated_at: now(), created_at: now(),
       content: '# Идея игры\n\nДинамичный платформер с акцентом на **ощущение от управления**.\n\n## Чек-лист прототипа\n\n- [x] Выбрать базовую механику движения\n- [ ] Отполировать [[Управление персонажем]]\n- [ ] Сделать тестовый уровень с ловушками\n\n## Связанные задачи\n\nОсновной фокус сейчас на [[Управление персонажем]] и [[Настроить камеру]].\n',
     },
     {
-      id: 'n2', title: 'Мир и персонажи', icon: '📜', folder: 'Лор', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
+      id: 'n2', title: 'Мир и персонажи', icon: '📜', folder: 'Лор', folder_id: 'nf2', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
       content: '# Главный герой\n\nСтранник, умеющий ненадолго замедлять время.\n\n- [ ] Утвердить силуэт — см. [[Скетчи главного героя]]\n- [ ] Прописать 3 ключевых локации\n',
     },
     {
-      id: 'n3', title: 'Визуальные референсы', icon: '🎨', folder: 'Арт', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
+      id: 'n3', title: 'Визуальные референсы', icon: '🎨', folder: 'Арт', folder_id: 'nf3', pinned: false, updated_by: 'u2', updated_at: now(), created_at: now(),
       content: '## Палитра и настроение\n\n- Celeste (читаемость силуэта)\n- Hollow Knight (глубина слоёв)\n- [[Скетчи главного героя]]\n',
     },
     {
-      id: 'n4', title: 'Архитектура движка', icon: '⚙️', folder: 'Техчасть', pinned: false, updated_by: 'u3', updated_at: now(), created_at: now(),
+      id: 'n4', title: 'Архитектура движка', icon: '⚙️', folder: 'Техчасть', folder_id: 'nf4', pinned: false, updated_by: 'u3', updated_at: now(), created_at: now(),
       content: '## Физика и коллизии\n\n- [x] Настроить репозиторий\n- [ ] Починить баг [[Персонаж проваливается сквозь пол]]\n',
     },
   ]
@@ -91,7 +97,7 @@ function seed(): Snapshot {
       body: '', read: false, created_at: new Date(Date.now() - 47 * 60 * 1000).toISOString(),
     },
   ]
-  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, notes, notifications }
+  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, note_folders, notes, notifications }
 }
 
 function load(): Snapshot {
@@ -100,6 +106,7 @@ function load(): Snapshot {
     if (raw) {
       const parsed = JSON.parse(raw) as Snapshot
       if (!Array.isArray(parsed.notifications)) parsed.notifications = []
+      if (!Array.isArray(parsed.note_folders)) parsed.note_folders = []
       return parsed
     }
   } catch { /* ignore */ }
@@ -152,6 +159,8 @@ export function createLocalApi(): Api {
         db.tasks = db.tasks.map((t) => (t.milestone_id === id || (t.checkpoint_id && cpIds.has(t.checkpoint_id)) ? { ...t, milestone_id: t.milestone_id === id ? null : t.milestone_id, checkpoint_id: null } : t))
       } else if (table === 'checkpoints') {
         db.tasks = db.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t))
+      } else if (table === 'note_folders') {
+        db.notes = db.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n))
       }
       save(db)
     },
