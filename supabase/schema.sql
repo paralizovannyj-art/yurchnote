@@ -115,6 +115,7 @@ create table public.notes (
   folder text not null default 'Общее',
   folder_id uuid references public.note_folders(id) on delete set null,
   pinned boolean not null default false,
+  position double precision not null default 0,
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now(),
   created_at timestamptz not null default now()

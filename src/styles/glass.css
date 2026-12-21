@@ -783,6 +783,26 @@ body {
   color: var(--text);
   opacity: 1;
 }
+.note-item { touch-action: none; }
+.note-grip {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+  margin-left: -4px;
+  cursor: grab;
+  transition: opacity 120ms ease;
+}
+.note-item:hover .note-grip { opacity: 0.65; }
+.note-move-btns {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  margin-left: auto;
+}
+.note-item:hover .note-move-btns,
+.note-move-btns:focus-within { display: flex; }
+.note-item:hover .note-pin-ic { display: none; }
 .note-item.dragging { opacity: 0.35; }
 .note-item.drag-overlay,
 .folder-head.drag-overlay {

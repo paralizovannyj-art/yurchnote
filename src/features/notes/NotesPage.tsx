@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   DndContext, DragOverlay, PointerSensor, closestCenter, pointerWithin,
-  useDraggable, useDroppable, useSensor, useSensors,
+  useDroppable, useSensor, useSensors,
   type CollisionDetection, type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
@@ -14,34 +14,44 @@ import {
 import { useStore, byPos } from '../../store'
 import { ConfirmDialog, EmptyState, useEsc } from '../../components/ui'
 import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
-import { uid } from '../../lib/positions'
+import { posBetween, uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
 
 const NOTE_EMOJIS = ['🎮', '📜', '🎨', '⚙️', '🎵', '🗺️', '👾', '⚔️', '🧩', '💡', '🧪', '🏆', '📄']
 
+const byNotePos = (a: Note, b: Note) =>
+  (a.position ?? 0) - (b.position ?? 0) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
+
 type SidebarCtx =
   | { kind: 'folder'; folderId: string; x: number; y: number }
   | { kind: 'note'; noteId: string; x: number; y: number }
 
-function DraggableNoteItem({
+function SortableNoteItem({
   note,
   active,
   showPin,
+  canMoveUp,
+  canMoveDown,
   onSelect,
+  onMove,
   onContext,
 }: {
   note: Note
   active: boolean
   showPin?: boolean
+  canMoveUp?: boolean
+  canMoveDown?: boolean
   onSelect: () => void
+  onMove?: (dir: -1 | 1) => void
   onContext: (x: number, y: number) => void
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: 'note:' + note.id })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: 'note:' + note.id })
   return (
     <div
       ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
       className={'note-item' + (active ? ' active' : '') + (isDragging ? ' dragging' : '')}
       onClick={onSelect}
       onContextMenu={(e) => {
@@ -52,9 +62,34 @@ function DraggableNoteItem({
       {...attributes}
       {...listeners}
     >
+      <span className="note-grip" aria-hidden><GripVertical size={11} /></span>
       <span>{note.icon}</span>
       <span className="nt">{note.title}</span>
-      {showPin && <Pin size={12} />}
+      {showPin && <Pin size={12} className="note-pin-ic" />}
+      {(canMoveUp || canMoveDown) && onMove && (
+        <div className="note-move-btns" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="icon-btn sm"
+            disabled={!canMoveUp}
+            onClick={() => onMove(-1)}
+            title="Переместить выше"
+            aria-label="Переместить заметку выше"
+          >
+            <ArrowUp size={12} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            disabled={!canMoveDown}
+            onClick={() => onMove(1)}
+            title="Переместить ниже"
+            aria-label="Переместить заметку ниже"
+          >
+            <ArrowDown size={12} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -65,9 +100,11 @@ function SortableFolderGroup({
   isCollapsed,
   currentId,
   isDraggingNote,
+  canReorderNotes,
   onToggle,
   onCreateNote,
   onSelectNote,
+  onMoveNote,
   onFolderMenu,
   onNoteMenu,
   onEditFolder,
@@ -77,9 +114,11 @@ function SortableFolderGroup({
   isCollapsed: boolean
   currentId?: string
   isDraggingNote: boolean
+  canReorderNotes: boolean
   onToggle: () => void
   onCreateNote: () => void
   onSelectNote: (id: string) => void
+  onMoveNote: (noteId: string, dir: -1 | 1) => void
   onFolderMenu: (x: number, y: number) => void
   onNoteMenu: (noteId: string, x: number, y: number) => void
   onEditFolder: () => void
@@ -144,15 +183,20 @@ function SortableFolderGroup({
 
         {!isCollapsed && (
           items.length > 0 ? (
-            items.map((n) => (
-              <DraggableNoteItem
-                key={n.id}
-                note={n}
-                active={currentId === n.id}
-                onSelect={() => onSelectNote(n.id)}
-                onContext={(x, y) => onNoteMenu(n.id, x, y)}
-              />
-            ))
+            <SortableContext items={items.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
+              {items.map((n, idx) => (
+                <SortableNoteItem
+                  key={n.id}
+                  note={n}
+                  active={currentId === n.id}
+                  canMoveUp={canReorderNotes && idx > 0}
+                  canMoveDown={canReorderNotes && idx < items.length - 1}
+                  onSelect={() => onSelectNote(n.id)}
+                  onMove={(dir) => onMoveNote(n.id, dir)}
+                  onContext={(x, y) => onNoteMenu(n.id, x, y)}
+                />
+              ))}
+            </SortableContext>
           ) : (
             <button type="button" className="folder-empty" onClick={onCreateNote}>
               <Plus size={12} />Пусто — создать заметку
@@ -185,6 +229,8 @@ function SidebarContextMenu({
   onCreateNoteInFolder,
   onEditFolder,
   onMoveFolder,
+  onMoveNote,
+  canMoveNote,
   onToggleCollapseAll,
   onDeleteFolder,
   onNewFolderForNote,
@@ -197,6 +243,8 @@ function SidebarContextMenu({
   onCreateNoteInFolder: (folderId: string) => void
   onEditFolder: (folder: NoteFolder) => void
   onMoveFolder: (folderId: string, dir: -1 | 1) => void
+  onMoveNote: (noteId: string, dir: -1 | 1) => void
+  canMoveNote: (noteId: string, dir: -1 | 1) => boolean
   onToggleCollapseAll: () => void
   onDeleteFolder: (folder: NoteFolder) => void
   onNewFolderForNote: (noteId: string) => void
@@ -290,6 +338,12 @@ function SidebarContextMenu({
       >
         {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
         <span>{note.pinned ? 'Открепить' : 'Закрепить'}</span>
+      </button>
+      <button type="button" className="ctx-item" role="menuitem" disabled={!canMoveNote(note.id, -1)} onClick={() => { onMoveNote(note.id, -1); onClose() }}>
+        <ArrowUp size={14} /><span>Переместить выше</span>
+      </button>
+      <button type="button" className="ctx-item" role="menuitem" disabled={!canMoveNote(note.id, 1)} onClick={() => { onMoveNote(note.id, 1); onClose() }}>
+        <ArrowDown size={14} /><span>Переместить ниже</span>
       </button>
       <button type="button" className="ctx-item" role="menuitem" onClick={() => { onDuplicateNote(note); onClose() }}>
         <Copy size={14} /><span>Дублировать заметку</span>
@@ -639,14 +693,51 @@ export default function NotesPage() {
       const folderContainers = args.droppableContainers.filter((c) => String(c.id).startsWith('folder:'))
       return closestCenter({ ...args, droppableContainers: folderContainers })
     }
+    const noteContainers = args.droppableContainers.filter((c) => String(c.id).startsWith('note:'))
+    const noteHits = pointerWithin({ ...args, droppableContainers: noteContainers })
+    if (noteHits.length > 0) return noteHits
     const dropContainers = args.droppableContainers.filter((c) => {
       const id = String(c.id)
       return id.startsWith('drop-folder:') || id === 'drop-pinned'
     })
-    return pointerWithin({ ...args, droppableContainers: dropContainers })
+    const folderHits = pointerWithin({ ...args, droppableContainers: dropContainers })
+    if (folderHits.length > 0) return folderHits
+    return closestCenter({ ...args, droppableContainers: [...noteContainers, ...dropContainers] })
   }
 
   const effectiveFolderId = (n: Note) => (n.folder_id && folderIdSet.has(n.folder_id) ? n.folder_id : null)
+
+  const getGroupNotes = (pinned: boolean, folderId: string | null) =>
+    notes
+      .filter((n) => (pinned ? n.pinned : !n.pinned && effectiveFolderId(n) === folderId))
+      .sort(byNotePos)
+
+  const commitNoteOrder = (
+    noteId: string,
+    targetPinned: boolean,
+    targetFolderId: string | null,
+    orderedIds: string[],
+    index: number,
+    groupNotes: Note[],
+  ) => {
+    const targetFolder = targetFolderId ? folders.find((f) => f.id === targetFolderId) : undefined
+    const byId = new Map(groupNotes.map((n) => [n.id, n]))
+    const before = orderedIds[index - 1] ? byId.get(orderedIds[index - 1]) : undefined
+    const after = orderedIds[index + 1] ? byId.get(orderedIds[index + 1]) : undefined
+    const basePatch: Partial<Note> = {
+      pinned: targetPinned,
+      ...(targetPinned ? {} : { folder_id: targetFolderId, folder: targetFolder?.name ?? '' }),
+    }
+    if (before && after && Math.abs((after.position ?? 0) - (before.position ?? 0)) < 1e-9) {
+      orderedIds.forEach((id, i) => {
+        const nextPos = i + 1
+        if (id === noteId) patch('notes', id, { ...basePatch, position: nextPos })
+        else if (byId.get(id)?.position !== nextPos) patch('notes', id, { position: nextPos })
+      })
+      return
+    }
+    patch('notes', noteId, { ...basePatch, position: posBetween(before?.position, after?.position) })
+  }
 
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase()
@@ -662,7 +753,7 @@ export default function NotesPage() {
           (n.title + ' ' + n.content + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
         return matchesFilter && matchesQuery
       })
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at.localeCompare(a.updated_at))
+      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || byNotePos(a, b))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notes, q, folderFilter, folders, folderIdSet])
 
@@ -697,6 +788,8 @@ export default function NotesPage() {
       ? folderId
       : (folderFilter && folderFilter !== '__none__' ? folderFilter : folders[0]?.id ?? null)
     const folderObj = targetId ? folders.find((f) => f.id === targetId) : undefined
+    const group = getGroupNotes(false, folderObj?.id ?? null)
+    const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
     const now = new Date().toISOString()
     const id = uid()
     add('notes', {
@@ -707,6 +800,7 @@ export default function NotesPage() {
       folder: folderObj?.name ?? '',
       folder_id: folderObj?.id ?? null,
       pinned: false,
+      position: nextPos,
       updated_by: me?.id ?? null,
       updated_at: now,
       created_at: now,
@@ -716,6 +810,12 @@ export default function NotesPage() {
   }
 
   const duplicateNote = (note: Note) => {
+    const group = getGroupNotes(false, effectiveFolderId(note))
+    const idx = group.findIndex((n) => n.id === note.id)
+    const nextNote = idx >= 0 ? group[idx + 1] : undefined
+    const position = idx >= 0
+      ? posBetween(note.position, nextNote?.position)
+      : (group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1)
     const now = new Date().toISOString()
     const id = uid()
     add('notes', {
@@ -723,12 +823,36 @@ export default function NotesPage() {
       id,
       title: note.title + ' (копия)',
       pinned: false,
+      position,
       updated_by: me?.id ?? null,
       updated_at: now,
       created_at: now,
     })
     setSel(id)
     toast('Заметка дублирована')
+  }
+
+  const canMoveNote = (noteId: string, dir: -1 | 1) => {
+    const note = notes.find((n) => n.id === noteId)
+    if (!note) return false
+    const group = getGroupNotes(note.pinned, effectiveFolderId(note))
+    const idx = group.findIndex((n) => n.id === noteId)
+    const target = idx + dir
+    return idx >= 0 && target >= 0 && target < group.length
+  }
+
+  const moveNoteOrder = (noteId: string, dir: -1 | 1) => {
+    const note = notes.find((n) => n.id === noteId)
+    if (!note) return
+    const fid = effectiveFolderId(note)
+    const group = getGroupNotes(note.pinned, fid)
+    const from = group.findIndex((n) => n.id === noteId)
+    const to = from + dir
+    if (from < 0 || to < 0 || to >= group.length) return
+    const reordered = arrayMove(group, from, to)
+    reordered.forEach((n, idx) => {
+      if (n.position !== idx + 1) patch('notes', n.id, { position: idx + 1 })
+    })
   }
 
   const requestDeleteFolder = (folder: NoteFolder) => {
@@ -784,9 +908,41 @@ export default function NotesPage() {
       const noteId = activeId.slice(5)
       const note = notes.find((n) => n.id === noteId)
       if (!note) return
+
+      if (overId.startsWith('note:')) {
+        const overNoteId = overId.slice(5)
+        if (overNoteId === noteId) return
+        const overNote = notes.find((n) => n.id === overNoteId)
+        if (!overNote) return
+        const targetPinned = overNote.pinned
+        const targetFolderId = targetPinned ? effectiveFolderId(note) : effectiveFolderId(overNote)
+        const group = getGroupNotes(targetPinned, targetFolderId)
+        const sameGroup = note.pinned === targetPinned && (targetPinned || effectiveFolderId(note) === targetFolderId)
+
+        if (sameGroup) {
+          const from = group.findIndex((n) => n.id === note.id)
+          const to = group.findIndex((n) => n.id === overNote.id)
+          if (from < 0 || to < 0 || from === to) return
+          const orderedIds = arrayMove(group.map((n) => n.id), from, to)
+          commitNoteOrder(note.id, targetPinned, targetFolderId, orderedIds, to, group)
+        } else {
+          const without = group.filter((n) => n.id !== note.id).map((n) => n.id)
+          let index = without.indexOf(overNote.id)
+          if (index < 0) index = without.length
+          const orderedIds = [...without.slice(0, index), note.id, ...without.slice(index)]
+          commitNoteOrder(note.id, targetPinned, targetFolderId, orderedIds, index, group)
+          const targetFolder = targetFolderId ? folders.find((f) => f.id === targetFolderId) : undefined
+          if (!targetPinned && targetFolder) setCollapsedFolders((p) => ({ ...p, [targetFolder.id]: false }))
+          toast(targetPinned ? 'Заметка закреплена' : targetFolder ? `Перенесено в «${targetFolder.name}»` : 'Перенесено в «Без папки»')
+        }
+        return
+      }
+
       if (overId === 'drop-pinned') {
         if (!note.pinned) {
-          patch('notes', note.id, { pinned: true })
+          const group = getGroupNotes(true, null)
+          const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
+          patch('notes', note.id, { pinned: true, position: nextPos })
           toast('Заметка закреплена')
         }
         return
@@ -795,11 +951,14 @@ export default function NotesPage() {
         const target = overId.slice(12)
         const nextFolderId = target === 'none' ? null : target
         const targetFolder = nextFolderId ? folders.find((f) => f.id === nextFolderId) : undefined
-        if (note.folder_id !== nextFolderId || note.pinned) {
+        if (effectiveFolderId(note) !== nextFolderId || note.pinned) {
+          const group = getGroupNotes(false, nextFolderId)
+          const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
           patch('notes', note.id, {
             folder_id: nextFolderId,
             folder: targetFolder?.name ?? '',
             pinned: false,
+            position: nextPos,
             updated_at: new Date().toISOString(),
             updated_by: me?.id ?? null,
           })
@@ -881,16 +1040,21 @@ export default function NotesPage() {
                           <div className="folder-head static">
                             <Pin size={12} /><span>Закреплённые</span><span className="folder-cnt">{pinnedNotes.length}</span>
                           </div>
-                          {pinnedNotes.map((n) => (
-                            <DraggableNoteItem
-                              key={n.id}
-                              note={n}
-                              active={current?.id === n.id}
-                              showPin
-                              onSelect={() => setSel(n.id)}
-                              onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
-                            />
-                          ))}
+                          <SortableContext items={pinnedNotes.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
+                            {pinnedNotes.map((n, idx) => (
+                              <SortableNoteItem
+                                key={n.id}
+                                note={n}
+                                active={current?.id === n.id}
+                                showPin
+                                canMoveUp={!q.trim() && idx > 0}
+                                canMoveDown={!q.trim() && idx < pinnedNotes.length - 1}
+                                onSelect={() => setSel(n.id)}
+                                onMove={(dir) => moveNoteOrder(n.id, dir)}
+                                onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
+                              />
+                            ))}
+                          </SortableContext>
                         </>
                       )}
                     </DropSection>
@@ -905,9 +1069,11 @@ export default function NotesPage() {
                         isCollapsed={!!collapsedFolders[f.id]}
                         currentId={current?.id}
                         isDraggingNote={isDraggingNote}
+                        canReorderNotes={!q.trim()}
                         onToggle={() => setCollapsedFolders((p) => ({ ...p, [f.id]: !p[f.id] }))}
                         onCreateNote={() => createNote(f.id)}
                         onSelectNote={setSel}
+                        onMoveNote={moveNoteOrder}
                         onFolderMenu={(x, y) => setCtx({ kind: 'folder', folderId: f.id, x, y })}
                         onNoteMenu={(noteId, x, y) => setCtx({ kind: 'note', noteId, x, y })}
                         onEditFolder={() => setFolderModal({ folder: f })}
@@ -932,15 +1098,22 @@ export default function NotesPage() {
                                 </button>
                               </div>
                             </div>
-                            {!isCollapsed && uncategorizedVisible.map((n) => (
-                              <DraggableNoteItem
-                                key={n.id}
-                                note={n}
-                                active={current?.id === n.id}
-                                onSelect={() => setSel(n.id)}
-                                onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
-                              />
-                            ))}
+                            {!isCollapsed && (
+                              <SortableContext items={uncategorizedVisible.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
+                                {uncategorizedVisible.map((n, idx) => (
+                                  <SortableNoteItem
+                                    key={n.id}
+                                    note={n}
+                                    active={current?.id === n.id}
+                                    canMoveUp={!q.trim() && idx > 0}
+                                    canMoveDown={!q.trim() && idx < uncategorizedVisible.length - 1}
+                                    onSelect={() => setSel(n.id)}
+                                    onMove={(dir) => moveNoteOrder(n.id, dir)}
+                                    onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
+                                  />
+                                ))}
+                              </SortableContext>
+                            )}
                           </>
                         )
                       }}
@@ -998,6 +1171,8 @@ export default function NotesPage() {
           onCreateNoteInFolder={(fid) => createNote(fid)}
           onEditFolder={(f) => setFolderModal({ folder: f })}
           onMoveFolder={moveFolderOrder}
+          onMoveNote={moveNoteOrder}
+          canMoveNote={canMoveNote}
           onToggleCollapseAll={toggleCollapseAll}
           onDeleteFolder={requestDeleteFolder}
           onNewFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
