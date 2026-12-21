@@ -1,6 +1,6 @@
 import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
 
-const DB_KEY = 'planner-demo-db-v4'
+const DB_KEY = 'planner-demo-db-v5'
 const USER_KEY = 'planner-demo-user'
 
 const now = () => new Date().toISOString()
@@ -80,13 +80,28 @@ function seed(): Snapshot {
       content: '## Физика и коллизии\n\n- [x] Настроить репозиторий\n- [ ] Починить баг [[Персонаж проваливается сквозь пол]]\n',
     },
   ]
-  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, notes }
+  const notifications: Snapshot['notifications'] = [
+    {
+      id: 'nt1', user_id: 'u1', actor_id: 'u2', task_id: 't3', type: 'comment',
+      body: 'Прыжок пока слишком «плавающий», надо усилить гравитацию.',
+      read: false, created_at: new Date(Date.now() - 8 * 60 * 1000).toISOString(),
+    },
+    {
+      id: 'nt2', user_id: 'u1', actor_id: 'u3', task_id: 't7', type: 'assigned',
+      body: '', read: false, created_at: new Date(Date.now() - 47 * 60 * 1000).toISOString(),
+    },
+  ]
+  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, notes, notifications }
 }
 
 function load(): Snapshot {
   try {
     const raw = localStorage.getItem(DB_KEY)
-    if (raw) return JSON.parse(raw)
+    if (raw) {
+      const parsed = JSON.parse(raw) as Snapshot
+      if (!Array.isArray(parsed.notifications)) parsed.notifications = []
+      return parsed
+    }
   } catch { /* ignore */ }
   const s = seed()
   localStorage.setItem(DB_KEY, JSON.stringify(s))
@@ -129,6 +144,7 @@ export function createLocalApi(): Api {
       if (table === 'tasks') {
         db.subtasks = db.subtasks.filter((s) => s.task_id !== id)
         db.comments = db.comments.filter((c) => c.task_id !== id)
+        db.notifications = (db.notifications ?? []).filter((n) => n.task_id !== id)
         db.tasks = db.tasks.map((t) => (t.related_ids.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t))
       } else if (table === 'milestones') {
         const cpIds = new Set(db.checkpoints.filter((c) => c.milestone_id === id).map((c) => c.id))

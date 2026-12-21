@@ -158,8 +158,9 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 
 @media (max-width: 768px) {
   .app { flex-direction: column-reverse; }
-  .sidebar { width: 100%; flex-direction: row; padding: 6px; border-right: 0; border-top: 1px solid var(--border); justify-content: space-around; }
-  .brand, .side-user span, .demo-pill, .nav-link span { display: none; }
+  .sidebar { width: 100%; flex-direction: row; padding: 6px; border-right: 0; border-top: 1px solid var(--border); justify-content: space-around; align-items: center; }
+  .brand-logo, .brand-title, .side-user span, .demo-pill, .nav-link span { display: none; }
+  .brand { padding: 0; gap: 0; }
   .spacer { display: none; }
   .page-head, .toolbar { padding-left: 16px; padding-right: 16px; }
   .page-body { padding: 0 16px 16px; }

@@ -1,5 +1,6 @@
 export type Priority = 'low' | 'medium' | 'high' | 'urgent'
 export type StageStatus = 'upcoming' | 'active' | 'done'
+export type NotificationType = 'assigned' | 'comment'
 
 export interface Profile { id: string; name: string; color: string; created_at: string }
 export interface Column { id: string; title: string; position: number; is_done: boolean }
@@ -25,6 +26,10 @@ export interface Note {
   id: string; title: string; content: string; icon: string; folder: string; pinned: boolean
   updated_by: string | null; updated_at: string; created_at: string
 }
+export interface Notification {
+  id: string; user_id: string; actor_id: string | null; task_id: string
+  type: NotificationType; body: string; read: boolean; created_at: string
+}
 
 export interface Tables {
   profiles: Profile
@@ -36,9 +41,10 @@ export interface Tables {
   subtasks: Subtask
   comments: Comment
   notes: Note
+  notifications: Notification
 }
 export type TableName = keyof Tables
-export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'notes']
+export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'notes', 'notifications']
 
 export type Snapshot = { [K in TableName]: Tables[K][] }
 

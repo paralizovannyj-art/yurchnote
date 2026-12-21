@@ -24,7 +24,7 @@ export default function App() {
       const el = e.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (document.querySelector('.overlay, .ctx-menu')) return
+      if (document.querySelector('.overlay, .ctx-menu, .notif-popover')) return
       if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {
         e.preventDefault()
         const t = createTask('Новая задача')

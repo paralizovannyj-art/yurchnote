@@ -176,3 +176,44 @@ create policy "team_media_update" on storage.objects
   for update to authenticated using (bucket_id = 'media') with check (bucket_id = 'media');
 create policy "team_media_delete" on storage.objects
   for delete to authenticated using (bucket_id = 'media');
+
+-- Уведомления (колокольчик событий)
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  actor_id uuid references public.profiles(id) on delete set null,
+  task_id uuid not null references public.tasks(id) on delete cascade,
+  type text not null check (type in ('assigned', 'comment')),
+  body text not null default '',
+  read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.notifications enable row level security;
+
+revoke all on public.notifications from public, anon;
+grant select, insert, update, delete on public.notifications to authenticated, service_role;
+
+create policy "notif_select_own" on public.notifications
+  for select to authenticated
+  using (user_id = (select auth.uid()));
+
+create policy "notif_insert_team" on public.notifications
+  for insert to authenticated
+  with check (actor_id is null or actor_id = (select auth.uid()));
+
+create policy "notif_update_own" on public.notifications
+  for update to authenticated
+  using (user_id = (select auth.uid()))
+  with check (user_id = (select auth.uid()));
+
+create policy "notif_delete_own" on public.notifications
+  for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+create index if not exists notifications_user_created_idx on public.notifications (user_id, created_at desc);
+create index if not exists notifications_user_unread_idx on public.notifications (user_id) where read = false;
+create index if not exists notifications_task_id_idx on public.notifications (task_id);
+create index if not exists notifications_actor_id_idx on public.notifications (actor_id);
+
+alter publication supabase_realtime add table public.notifications;

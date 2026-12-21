@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { api } from './data'
-import { TABLES, type ChangeEvent, type Profile, type Snapshot, type TableName, type Tables } from './data/types'
+import { uid } from './lib/positions'
+import { TABLES, type ChangeEvent, type Comment, type Notification, type NotificationType, type Profile, type Snapshot, type TableName, type Tables, type Task } from './data/types'
 
 type Toast = { id: number; text: string }
 
@@ -21,6 +22,11 @@ interface State extends Snapshot {
 const empty = Object.fromEntries(TABLES.map((t) => [t, []])) as unknown as Snapshot
 let unsub: (() => void) | null = null
 let tid = 0
+
+function commentPreview(raw: string): string {
+  const cleaned = raw.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Изображение]').replace(/\s+/g, ' ').trim()
+  return cleaned.length > 140 ? cleaned.slice(0, 140).trimEnd() + '…' : cleaned
+}
 
 export const useStore = create<State>((set, get) => {
   const apply = (e: ChangeEvent) =>
@@ -48,6 +54,22 @@ export const useStore = create<State>((set, get) => {
     set({ ...snap, me, ready: true, loading: false })
     unsub?.()
     unsub = api.subscribe(apply, resetSession)
+  }
+
+  const notify = (userId: string, taskId: string, type: NotificationType, body = '') => {
+    const me = get().me
+    if (!me || userId === me.id) return
+    const row: Notification = {
+      id: uid(),
+      user_id: userId,
+      actor_id: me.id,
+      task_id: taskId,
+      type,
+      body,
+      read: false,
+      created_at: new Date().toISOString(),
+    }
+    api.insert('notifications', row).catch(() => {})
   }
 
   return {
@@ -81,6 +103,20 @@ export const useStore = create<State>((set, get) => {
     },
     add(table, row) {
       apply({ table, type: 'INSERT', row: row as never })
+      if (table === 'tasks') {
+        const t = row as Task
+        if (t.assignee_id) notify(t.assignee_id, t.id, 'assigned')
+      } else if (table === 'comments') {
+        const c = row as Comment
+        const task = get().tasks.find((t) => t.id === c.task_id)
+        if (task) {
+          const recipients = new Set<string>()
+          if (task.assignee_id) recipients.add(task.assignee_id)
+          if (task.created_by) recipients.add(task.created_by)
+          const preview = commentPreview(c.body)
+          recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
+        }
+      }
       api.insert(table, row).catch((err) => {
         apply({ table, type: 'DELETE', row: row as never })
         get().toast('Не удалось сохранить: ' + err.message)
@@ -89,7 +125,14 @@ export const useStore = create<State>((set, get) => {
     patch(table, id, patch) {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
       if (!prev) return
+      const prevAssignee = table === 'tasks' ? (prev as Task).assignee_id : null
       apply({ table, type: 'UPDATE', row: { id, ...patch } as never })
+      if (table === 'tasks' && 'assignee_id' in patch) {
+        const nextAssignee = (patch as Partial<Task>).assignee_id
+        if (nextAssignee && nextAssignee !== prevAssignee) {
+          notify(nextAssignee, id, 'assigned')
+        }
+      }
       api.update(table, id, patch).catch((err) => {
         apply({ table, type: 'UPDATE', row: prev as never })
         get().toast('Не удалось сохранить: ' + err.message)
@@ -99,6 +142,7 @@ export const useStore = create<State>((set, get) => {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
       const prevSubs = table === 'tasks' ? get().subtasks.filter((x) => x.task_id === id) : []
       const prevComments = table === 'tasks' ? get().comments.filter((x) => x.task_id === id) : []
+      const prevNotifs = table === 'tasks' ? get().notifications.filter((n) => n.task_id === id) : []
       const prevCheckpoints = table === 'milestones' ? get().checkpoints.filter((c) => c.milestone_id === id) : []
       const prevCpTaskIds = table === 'checkpoints' ? get().tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id) : []
       const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
@@ -107,6 +151,7 @@ export const useStore = create<State>((set, get) => {
         set((s) => ({
           subtasks: s.subtasks.filter((x) => x.task_id !== id),
           comments: s.comments.filter((x) => x.task_id !== id),
+          notifications: s.notifications.filter((n) => n.task_id !== id),
           tasks: s.tasks.map((t) => (t.related_ids?.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t)),
         }))
       } else if (table === 'milestones') {
@@ -121,8 +166,12 @@ export const useStore = create<State>((set, get) => {
       }
       api.remove(table, id).catch((err) => {
         if (prev) apply({ table, type: 'INSERT', row: prev as never })
-        if (prevSubs.length || prevComments.length) {
-          set((s) => ({ subtasks: [...s.subtasks, ...prevSubs], comments: [...s.comments, ...prevComments] }))
+        if (prevSubs.length || prevComments.length || prevNotifs.length) {
+          set((s) => ({
+            subtasks: [...s.subtasks, ...prevSubs],
+            comments: [...s.comments, ...prevComments],
+            notifications: [...s.notifications, ...prevNotifs],
+          }))
         }
         if (prevCheckpoints.length) {
           set((s) => ({ checkpoints: [...s.checkpoints, ...prevCheckpoints] }))

@@ -44,7 +44,7 @@ function SortableSubtask({
 }
 
 function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void; onOpenOther: (id: string) => void }) {
-  const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, me, add, patch, del } = useStore()
+  const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = useStore()
   const [title, setTitle] = useState(task.title)
   const [desc, setDesc] = useState(task.description)
   const [preview, setPreview] = useState(!!task.description)
@@ -63,6 +63,13 @@ function Inner({ task, onClose, onOpenOther }: { task: Task; onClose: () => void
   const deletedRef = useRef(false)
   const latestRef = useRef({ title, desc, taskTitle: task.title, taskDesc: task.description })
   latestRef.current = { title, desc, taskTitle: task.title, taskDesc: task.description }
+
+  useEffect(() => {
+    if (!me) return
+    notifications
+      .filter((n) => n.user_id === me.id && n.task_id === task.id && !n.read)
+      .forEach((n) => patch('notifications', n.id, { read: true }))
+  }, [me, notifications, task.id, patch])
 
   useEffect(() => {
     if (task.title === 'Новая задача' && titleRef.current) {

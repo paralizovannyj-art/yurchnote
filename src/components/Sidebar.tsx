@@ -3,6 +3,7 @@ import { CheckSquare, Kanban, NotebookText, Settings, Sun, Moon, LogOut } from '
 import { useStore } from '../store'
 import { api } from '../data'
 import { Avatar } from './ui'
+import { NotificationBell } from './NotificationBell'
 import { useTheme } from '../lib/theme'
 
 const links = [
@@ -16,7 +17,11 @@ export function Sidebar() {
   const [theme, toggle] = useTheme()
   return (
     <nav className="sidebar">
-      <div className="brand"><span className="brand-logo"><CheckSquare size={14} /></span>Планер</div>
+      <div className="brand">
+        <span className="brand-logo"><CheckSquare size={14} /></span>
+        <span className="brand-title">Планер</span>
+        <NotificationBell />
+      </div>
       {links.map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end} title={label} aria-label={label} className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}>
           <Icon size={17} /><span>{label}</span>
