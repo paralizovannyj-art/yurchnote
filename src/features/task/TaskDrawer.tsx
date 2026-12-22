@@ -3,10 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom'
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PRIORITIES, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
+import LabelsModal from '../board/LabelsModal'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
 import { effectiveTaskStageId, requestSwitchBoardStage } from '../../lib/tasks'
@@ -76,6 +77,10 @@ function Inner({
   const [newSub, setNewSub] = useState('')
   const [linking, setLinking] = useState(false)
   const [linkQuery, setLinkQuery] = useState('')
+  const [addingLabel, setAddingLabel] = useState(false)
+  const [newLabelName, setNewLabelName] = useState('')
+  const [newLabelColor, setNewLabelColor] = useState(() => PALETTE[0])
+  const [managingLabels, setManagingLabels] = useState(false)
   const [confirm, setConfirm] = useState(false)
 
   const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
@@ -227,6 +232,16 @@ function Inner({
 
   const toggleLabel = (id: string) =>
     set({ label_ids: task.label_ids.includes(id) ? task.label_ids.filter((x) => x !== id) : [...task.label_ids, id] })
+
+  const createInlineLabel = () => {
+    const clean = newLabelName.trim()
+    if (!clean) return
+    const id = uid()
+    add('labels', { id, name: clean, color: newLabelColor })
+    if (!task.label_ids.includes(id)) set({ label_ids: [...task.label_ids, id] })
+    setNewLabelName('')
+    setAddingLabel(false)
+  }
 
   const applyTaskTemplate = (tpl: GamedevTemplate) => {
     setDesc(tpl.taskBody)
@@ -487,11 +502,54 @@ function Inner({
                 {PRIORITIES.map((pr) => <option key={pr.value} value={pr.value}>{pr.label}</option>)}
               </select></div>
             <div className="prop" style={{ alignItems: 'start', paddingTop: 4 }}><label>Теги</label>
-              <div className="label-picker">
-                {labels.length === 0 && <span className="muted">Добавьте метки в настройках</span>}
-                {labels.map((l) => (
-                  <span key={l.id} className={'chip' + (task.label_ids.includes(l.id) ? ' on' : '')} style={{ background: l.color + '26', color: l.color, borderColor: task.label_ids.includes(l.id) ? l.color : 'transparent' }} onClick={() => toggleLabel(l.id)}>{l.name}</span>
-                ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div className="label-picker">
+                  {labels.map((l) => (
+                    <span key={l.id} className={'chip' + (task.label_ids.includes(l.id) ? ' on' : '')} style={{ background: l.color + '26', color: l.color, borderColor: task.label_ids.includes(l.id) ? l.color : 'transparent' }} onClick={() => toggleLabel(l.id)}>{l.name}</span>
+                  ))}
+                  <button
+                    type="button"
+                    className="chip add-label-chip"
+                    onClick={() => {
+                      setNewLabelColor(PALETTE[labels.length % PALETTE.length])
+                      setAddingLabel((v) => !v)
+                    }}
+                    title="Создать новую метку"
+                  >
+                    <Plus size={11} />{labels.length === 0 ? 'Создать метку' : 'Метка'}
+                  </button>
+                  {labels.length > 0 && (
+                    <button
+                      type="button"
+                      className="icon-btn sm"
+                      onClick={() => setManagingLabels(true)}
+                      title="Управление метками"
+                      aria-label="Управление метками"
+                    >
+                      <Settings2 size={13} />
+                    </button>
+                  )}
+                </div>
+                {addingLabel && (
+                  <div className="inline-label-creator">
+                    <div className="edit-row">
+                      <input
+                        className="input"
+                        autoFocus
+                        placeholder="Название метки, Enter"
+                        value={newLabelName}
+                        onChange={(e) => setNewLabelName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') createInlineLabel()
+                          if (e.key === 'Escape') { e.stopPropagation(); setAddingLabel(false); setNewLabelName('') }
+                        }}
+                      />
+                      <button type="button" className="btn primary sm" onClick={createInlineLabel} disabled={!newLabelName.trim()}>Создать</button>
+                      <button type="button" className="icon-btn sm" onClick={() => { setAddingLabel(false); setNewLabelName('') }} title="Отмена"><X size={13} /></button>
+                    </div>
+                    <Swatches value={newLabelColor} onChange={setNewLabelColor} />
+                  </div>
+                )}
               </div></div>
           </div>
 
@@ -603,6 +661,10 @@ function Inner({
             </button>
           </div>
         </div>
+      )}
+
+      {managingLabels && (
+        <LabelsModal onClose={() => setManagingLabels(false)} />
       )}
 
       {confirm && (

@@ -816,9 +816,162 @@ body {
   overflow-y: hidden;
   padding-bottom: 4px;
 }
-.col-title { flex: 1; }
-.col-plus { opacity: 0.65; }
-.col:hover .col-plus { opacity: 1; }
+.col-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
+.col-grip {
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  opacity: 0;
+  margin-left: -6px;
+  margin-right: -2px;
+  cursor: grab;
+  touch-action: none;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+.col-grip:active { cursor: grabbing; }
+.col:hover .col-grip { opacity: 0.65; }
+.col-grip:hover { opacity: 1 !important; color: var(--text); }
+.col-rename-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 8px !important;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.col-plus,
+.col-menu-btn { opacity: 0.6; }
+.col:hover .col-plus,
+.col:hover .col-menu-btn { opacity: 1; }
+.col.col-dragging { opacity: 0.35; }
+.col-drag-overlay {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  font-weight: 600;
+  border-color: var(--accent);
+  box-shadow: var(--highlight), 0 18px 44px rgba(0, 0, 0, 0.38);
+}
+
+/* Кнопка и карточка «+ Колонка» справа на доске */
+.add-col-btn {
+  width: 224px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 13px 16px;
+  border-radius: var(--r3);
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--glass-soft);
+  border: 1.5px dashed var(--stroke);
+  transition: var(--t);
+}
+.add-col-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent-soft) 45%, var(--glass-soft));
+}
+.add-col-card {
+  width: 272px;
+  flex: none;
+  padding: 14px;
+  border-radius: var(--r3);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.add-col-done-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.add-col-done-lbl input { accent-color: #30d158; }
+
+.chip-clear-x {
+  display: inline-grid;
+  place-items: center;
+  margin-left: 1px;
+  opacity: 0.8;
+}
+.chip-clear-x:hover { opacity: 1; }
+
+/* Быстрое создание метки в задаче и модалка меток */
+.add-label-chip {
+  background: var(--glass-soft) !important;
+  border: 1px dashed var(--stroke) !important;
+  color: var(--muted) !important;
+  opacity: 1 !important;
+  transition: var(--t);
+}
+.add-label-chip:hover {
+  color: var(--text) !important;
+  border-color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+.inline-label-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+}
+
+.labels-mgr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.labels-mgr-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: 14px;
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+}
+.labels-mgr-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.labels-mgr-top .input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 9px;
+}
+.labels-mgr-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--hover);
+  flex: none;
+}
+.labels-mgr-swatches {
+  padding-left: 16px;
+}
+.labels-mgr-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--stroke);
+}
 .col-hidden-done {
   display: flex;
   flex-direction: column;

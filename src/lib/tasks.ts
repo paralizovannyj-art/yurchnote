@@ -52,7 +52,7 @@ export function defaultMilestoneId(): string | null {
 export function createTask(title: string, columnId?: string, extra: Partial<Task> = {}) {
   const s = useStore.getState()
   const col = columnId ?? [...s.columns].sort(byPos)[0]?.id
-  if (!col) { s.toast('Сначала добавьте колонку в настройках'); return null }
+  if (!col) { s.toast('Сначала добавьте колонку на доске'); return null }
   if (!title.trim()) return null
   const inCol = s.tasks.filter((t) => t.column_id === col)
   const position = inCol.length ? Math.max(...inCol.map((t) => t.position)) + 1 : 1
