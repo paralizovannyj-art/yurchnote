@@ -108,7 +108,12 @@ function load(): Snapshot {
       const parsed = JSON.parse(raw) as Snapshot
       if (!Array.isArray(parsed.notifications)) parsed.notifications = []
       if (!Array.isArray(parsed.note_folders)) parsed.note_folders = []
-      parsed.notes = (parsed.notes ?? []).map((n, idx) => ({ ...n, position: typeof n.position === 'number' ? n.position : idx + 1 }))
+      parsed.notes = (parsed.notes ?? []).map((n, idx) => ({
+        ...n,
+        position: typeof n.position === 'number' ? n.position : idx + 1,
+        cover_url: n.cover_url ?? null,
+        cover_y: typeof n.cover_y === 'number' ? n.cover_y : 50,
+      }))
       return parsed
     }
   } catch { /* ignore */ }

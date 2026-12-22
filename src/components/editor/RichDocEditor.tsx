@@ -7,20 +7,26 @@ import StarterKit from '@tiptap/starter-kit'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
-  Bold, CheckSquare, Code, Film, Heading1, Heading2, Heading3, ImagePlus, Italic,
-  Link2, List, ListOrdered, Minus, Plus, Quote, Strikethrough, Type, Volume2,
+  Bold, CheckSquare, ChevronRightSquare, Code, Film, Heading1, Heading2, Heading3,
+  ImagePlus, Italic, LayoutGrid, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
+  Quote, Strikethrough, Table2, Type, Volume2,
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
 import { prio } from '../ui'
 import { createTask } from '../../lib/tasks'
+import { isMoodboardContent } from '../../lib/moodboard'
+import { uid } from '../../lib/positions'
 import { GAMEDEV_TEMPLATES } from '../../lib/templates'
 import {
   ALL_MEDIA_ACCEPT, AUDIO_ACCEPT, IMAGE_ACCEPT, VIDEO_ACCEPT,
   cleanMediaTitle, extractMediaFiles, resolveMediaFile,
 } from '../../lib/media'
-import { DocAudio, DocImage, DocVideo, TaskRefNode } from './extensions'
+import {
+  DocAudio, DocCallout, DocImage, DocTable, DocToggle, DocVideo, NoteRefNode, TaskRefNode,
+} from './extensions'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
+import type { Priority } from '../../data/types'
 
 export interface DocHeading {
   id: string
@@ -50,13 +56,19 @@ interface SlashCommand {
   run: (editor: Editor) => void
 }
 
+type WikiOption =
+  | { kind: 'note'; id: string; title: string; icon: string; isMb: boolean; folderName?: string }
+  | { kind: 'task'; id: string; title: string; priority: Priority }
+  | { kind: 'create-note'; title: string }
+  | { kind: 'create-task'; title: string }
+
 function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
   if (!editor.isEditable || !editor.state.selection.empty) return null
   const { $from } = editor.state.selection
   const parentText = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
   const blockStart = $from.start()
 
-  // Check [[ task link trigger
+  // Check [[ wiki link trigger (notes, moodboards, and tasks)
   const lastWiki = parentText.lastIndexOf('[[')
   if (lastWiki >= 0) {
     const query = parentText.slice(lastWiki + 2)
@@ -67,8 +79,8 @@ function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
         from: blockStart + lastWiki,
         to: $from.pos,
         query,
-        left: Math.min(coords.left, window.innerWidth - 290),
-        top: Math.min(coords.bottom + 6, window.innerHeight - 280),
+        left: Math.min(coords.left, window.innerWidth - 300),
+        top: Math.min(coords.bottom + 6, window.innerHeight - 320),
       }
     }
   }
@@ -85,7 +97,7 @@ function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
         from: blockStart + slashIndex,
         to: $from.pos,
         query,
-        left: Math.min(coords.left, window.innerWidth - 270),
+        left: Math.min(coords.left, window.innerWidth - 280),
         top: Math.min(coords.bottom + 6, window.innerHeight - 320),
       }
     }
@@ -127,6 +139,8 @@ export function RichDocEditor({
   editorApiRef?: MutableRefObject<RichEditorHandle | null>
 }) {
   const tasks = useStore((s) => s.tasks)
+  const notes = useStore((s) => s.notes)
+  const noteFolders = useStore((s) => s.note_folders)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [fileAccept, setFileAccept] = useState(ALL_MEDIA_ACCEPT)
   const [dragOver, setDragOver] = useState(false)
@@ -247,24 +261,56 @@ export function RichDocEditor({
     }
   }, [])
 
+  const insertTable = useCallback((ed: Editor) => {
+    ed.chain().focus().insertContent({
+      type: 'docTable',
+      attrs: {
+        headers: ['Параметр', 'Значение', 'Заметка'],
+        rows: [['', '', ''], ['', '', '']],
+      },
+    }).run()
+  }, [])
+
+  const insertToggle = useCallback((ed: Editor) => {
+    ed.chain().focus().insertContent({
+      type: 'docToggle',
+      attrs: { summary: 'Сворачиваемый блок', open: true },
+      content: [{ type: 'paragraph' }],
+    }).run()
+  }, [])
+
+  const insertCallout = useCallback((ed: Editor, calloutVariant: 'idea' | 'warn' | 'game' | 'info' = 'idea') => {
+    ed.chain().focus().insertContent({
+      type: 'docCallout',
+      attrs: { variant: calloutVariant },
+      content: [{ type: 'paragraph' }],
+    }).run()
+  }, [])
+
   const slashCommands = useMemo<SlashCommand[]>(() => [
     { id: 'p', label: 'Текст', hint: 'Обычный абзац', keywords: 'текст абзац text p', icon: <Type size={14} />, run: (ed) => ed.chain().focus().setParagraph().run() },
     { id: 'h1', label: 'Заголовок 1', hint: 'Крупный раздел', keywords: 'заголовок h1 1 title', icon: <Heading1 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run() },
     { id: 'h2', label: 'Заголовок 2', hint: 'Подраздел', keywords: 'заголовок h2 2', icon: <Heading2 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 2 }).run() },
     { id: 'h3', label: 'Заголовок 3', hint: 'Мелкий заголовок', keywords: 'заголовок h3 3', icon: <Heading3 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run() },
+    { id: 'table', label: 'Таблица баланса', hint: 'Стеклянная таблица с + строка / + столбец', keywords: 'таблица баланс статы урон хп table grid', icon: <Table2 size={14} />, run: insertTable },
+    { id: 'toggle', label: 'Спойлер (Toggle)', hint: 'Сворачиваемый блок для деталей и лора', keywords: 'спойлер скрыть свернуть toggle spoiler details', icon: <ChevronRightSquare size={14} />, run: insertToggle },
+    { id: 'callout-idea', label: 'Врезка: Идея', hint: 'Стеклянная плашка 💡 Идея', keywords: 'врезка идея callout idea', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>💡</span>, run: (ed) => insertCallout(ed, 'idea') },
+    { id: 'callout-warn', label: 'Врезка: Важно', hint: 'Стеклянная плашка ⚠️ Важно', keywords: 'врезка важно предупреждение callout warn', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>⚠️</span>, run: (ed) => insertCallout(ed, 'warn') },
+    { id: 'callout-game', label: 'Врезка: Геймплей', hint: 'Стеклянная плашка 🎮 Геймплей', keywords: 'врезка геймплей механика callout game', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>🎮</span>, run: (ed) => insertCallout(ed, 'game') },
+    { id: 'callout-info', label: 'Врезка: Техчасть', hint: 'Стеклянная плашка 🔧 Техчасть', keywords: 'врезка техчасть инфо callout info tech', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>🔧</span>, run: (ed) => insertCallout(ed, 'info') },
     { id: 'task', label: 'Чек-лист', hint: 'Список с галочками', keywords: 'чек лист задачи todo check', icon: <CheckSquare size={14} />, run: (ed) => ed.chain().focus().toggleTaskList().run() },
     { id: 'ul', label: 'Маркированный список', hint: 'Пункты с точками', keywords: 'список буллит list ul', icon: <List size={14} />, run: (ed) => ed.chain().focus().toggleBulletList().run() },
     { id: 'ol', label: 'Нумерованный список', hint: '1. 2. 3.', keywords: 'нумерованный список 1 ol', icon: <ListOrdered size={14} />, run: (ed) => ed.chain().focus().toggleOrderedList().run() },
-    { id: 'quote', label: 'Врезка / Цитата', hint: 'Выделить важную мысль', keywords: 'врезка цитата callout quote', icon: <Quote size={14} />, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
+    { id: 'quote', label: 'Цитата', hint: 'Выделить мысль', keywords: 'цитата quote', icon: <Quote size={14} />, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
     { id: 'code', label: 'Блок кода', hint: 'Фрагмент кода или формула', keywords: 'код code', icon: <Code size={14} />, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
     { id: 'img', label: 'Фото / GIF', hint: 'Вставить изображение в текст', keywords: 'фото картинка скрин изображение gif img', icon: <ImagePlus size={14} />, run: () => triggerMediaPicker(IMAGE_ACCEPT) },
     { id: 'video', label: 'Видео геймплея', hint: 'Клип .mp4 или .webm прямо в текст', keywords: 'видео клип mp4 webm геймплей video clip', icon: <Film size={14} />, run: () => triggerMediaPicker(VIDEO_ACCEPT) },
     { id: 'audio', label: 'Звук / Музыка', hint: 'Аудио .mp3, .wav или .ogg с плеером', keywords: 'звук аудио музыка sfx mp3 wav ogg audio sound', icon: <Volume2 size={14} />, run: () => triggerMediaPicker(AUDIO_ACCEPT) },
     {
       id: 'wiki',
-      label: 'Ссылка на задачу',
-      hint: 'Упомянуть задачу с доски',
-      keywords: 'задача ссылка task wiki',
+      label: 'Ссылка на заметку / задачу',
+      hint: 'Упомянуть заметку, мудборд или задачу ([[)',
+      keywords: 'задача заметка мудборд ссылка вики task note wiki',
       icon: <Link2 size={14} />,
       run: (ed) => { ed.chain().focus().insertContent('[[').run() },
     },
@@ -281,7 +327,7 @@ export function RichDocEditor({
         if (doc.content) ed.chain().focus().insertContent(doc.content).run()
       },
     })),
-  ], [triggerMediaPicker, variant])
+  ], [insertCallout, insertTable, insertToggle, triggerMediaPicker, variant])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -290,11 +336,43 @@ export function RichDocEditor({
     return slashCommands.filter((c) => c.label.toLowerCase().includes(q) || c.keywords.includes(q))
   }, [popup, slashCommands])
 
-  const filteredWiki = useMemo(() => {
+  const filteredWiki = useMemo<WikiOption[]>(() => {
     if (popup?.kind !== 'wiki') return []
     const q = popup.query.trim().toLowerCase()
-    return tasks.filter((t) => !q || t.title.toLowerCase().includes(q)).slice(0, 7)
-  }, [popup, tasks])
+    const folderById = new Map(noteFolders.map((f) => [f.id, f.name]))
+
+    const noteOpts: WikiOption[] = notes
+      .filter((n) => !q || n.title.toLowerCase().includes(q) || (n.folder_id && (folderById.get(n.folder_id) ?? '').toLowerCase().includes(q)))
+      .slice(0, 5)
+      .map((n) => ({
+        kind: 'note',
+        id: n.id,
+        title: n.title,
+        icon: n.icon || (isMoodboardContent(n.content) ? '🖼️' : '📄'),
+        isMb: isMoodboardContent(n.content),
+        folderName: n.folder_id ? folderById.get(n.folder_id) : undefined,
+      }))
+
+    const taskOpts: WikiOption[] = tasks
+      .filter((t) => !q || t.title.toLowerCase().includes(q))
+      .slice(0, 5)
+      .map((t) => ({
+        kind: 'task',
+        id: t.id,
+        title: t.title,
+        priority: t.priority,
+      }))
+
+    const out: WikiOption[] = [...noteOpts, ...taskOpts]
+    const rawQ = popup.query.trim()
+    if (rawQ) {
+      const hasNote = notes.some((n) => n.title.trim().toLowerCase() === q)
+      const hasTask = tasks.some((t) => t.title.trim().toLowerCase() === q)
+      if (!hasNote) out.push({ kind: 'create-note', title: rawQ })
+      if (!hasTask) out.push({ kind: 'create-task', title: rawQ })
+    }
+    return out
+  }, [popup, notes, noteFolders, tasks])
 
   const filteredSlashRef = useRef(filteredSlash)
   filteredSlashRef.current = filteredSlash
@@ -302,7 +380,7 @@ export function RichDocEditor({
   filteredWikiRef.current = filteredWiki
 
   const applySlashRef = useRef<(ed: Editor, cmd: SlashCommand) => void>(() => {})
-  const applyWikiRef = useRef<(ed: Editor, title: string, createIfMissing?: boolean) => void>(() => {})
+  const applyWikiRef = useRef<(ed: Editor, opt: WikiOption) => void>(() => {})
 
   const editor = useEditor({
     extensions: [
@@ -318,6 +396,10 @@ export function RichDocEditor({
       DocImage,
       DocVideo,
       DocAudio,
+      DocTable,
+      DocCallout,
+      DocToggle,
+      NoteRefNode,
       TaskRefNode,
     ],
     content: markdownToDoc(value),
@@ -384,27 +466,21 @@ export function RichDocEditor({
 
         if (curPopup.kind === 'wiki') {
           const list = filteredWikiRef.current
-          const q = curPopup.query.trim()
-          const hasCreate = q.length > 0 && !list.some((t) => t.title.toLowerCase() === q.toLowerCase())
-          const total = list.length + (hasCreate ? 1 : 0)
-          if (total === 0) return false
+          if (list.length === 0) return false
           if (event.key === 'ArrowDown') {
             event.preventDefault()
-            setMenuIdx((i) => (i + 1) % total)
+            setMenuIdx((i) => (i + 1) % list.length)
             return true
           }
           if (event.key === 'ArrowUp') {
             event.preventDefault()
-            setMenuIdx((i) => (i - 1 + total) % total)
+            setMenuIdx((i) => (i - 1 + list.length) % list.length)
             return true
           }
           if (event.key === 'Enter') {
             event.preventDefault()
-            if (menuIdxRef.current < list.length) {
-              applyWikiRef.current(editorRef.current, list[menuIdxRef.current].title)
-            } else if (hasCreate) {
-              applyWikiRef.current(editorRef.current, q, true)
-            }
+            const chosen = list[Math.min(menuIdxRef.current, list.length - 1)]
+            if (chosen) applyWikiRef.current(editorRef.current, chosen)
             return true
           }
         }
@@ -441,14 +517,58 @@ export function RichDocEditor({
     cmd.run(ed)
   }
 
-  applyWikiRef.current = (ed, title, createIfMissing) => {
+  applyWikiRef.current = (ed, opt) => {
     const cur = popupRef.current
-    let finalTitle = title
-    if (createIfMissing) {
-      const t = createTask(title)
-      if (t) finalTitle = t.title
-    }
-    if (cur) {
+    if (!cur) return
+    if (opt.kind === 'note') {
+      ed.chain()
+        .focus()
+        .deleteRange({ from: cur.from, to: cur.to })
+        .insertContent([
+          { type: 'noteRef', attrs: { noteId: opt.id, title: opt.title } },
+          { type: 'text', text: ' ' },
+        ])
+        .run()
+    } else if (opt.kind === 'create-note') {
+      const st = useStore.getState()
+      const id = uid()
+      const now = new Date().toISOString()
+      const maxPos = st.notes.reduce((acc, n) => Math.max(acc, n.position ?? 0), 0)
+      st.add('notes', {
+        id,
+        title: opt.title,
+        content: '',
+        icon: '📄',
+        folder: '',
+        folder_id: null,
+        pinned: false,
+        position: maxPos + 1,
+        cover_url: null,
+        cover_y: 50,
+        updated_by: st.me?.id ?? null,
+        updated_at: now,
+        created_at: now,
+      })
+      ed.chain()
+        .focus()
+        .deleteRange({ from: cur.from, to: cur.to })
+        .insertContent([
+          { type: 'noteRef', attrs: { noteId: id, title: opt.title } },
+          { type: 'text', text: ' ' },
+        ])
+        .run()
+    } else if (opt.kind === 'task') {
+      ed.chain()
+        .focus()
+        .deleteRange({ from: cur.from, to: cur.to })
+        .insertContent([
+          { type: 'taskRef', attrs: { title: opt.title } },
+          { type: 'text', text: ' ' },
+        ])
+        .run()
+    } else if (opt.kind === 'create-task') {
+      const t = createTask(opt.title)
+      const finalTitle = t ? t.title : opt.title
       ed.chain()
         .focus()
         .deleteRange({ from: cur.from, to: cur.to })
@@ -515,6 +635,10 @@ export function RichDocEditor({
 
   if (!editor) return null
 
+  const firstTaskIdx = filteredWiki.findIndex((o) => o.kind === 'task')
+  const firstNoteIdx = filteredWiki.findIndex((o) => o.kind === 'note')
+  const firstCreateIdx = filteredWiki.findIndex((o) => o.kind === 'create-note' || o.kind === 'create-task')
+
   return (
     <div
       className={`rich-editor variant-${variant}` + (!editable ? ' readonly' : '') + (dragOver ? ' drag-over' : '')}
@@ -577,11 +701,21 @@ export function RichDocEditor({
           <button type="button" className={'rt-btn' + (editor.isActive('orderedList') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleOrderedList().run() }} title="Нумерованный список">
             <ListOrdered size={14} />
           </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('blockquote') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBlockquote().run() }} title="Врезка / Цитата">
+          <button type="button" className={'rt-btn' + (editor.isActive('blockquote') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBlockquote().run() }} title="Цитата">
             <Quote size={14} />
           </button>
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().setHorizontalRule().run() }} title="Разделитель">
             <Minus size={14} />
+          </button>
+          <span className="rt-sep" />
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertTable(editor) }} title="Таблица баланса (/таблица)">
+            <Table2 size={14} />
+          </button>
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToggle(editor) }} title="Спойлер (/спойлер)">
+            <ChevronRightSquare size={14} />
+          </button>
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertCallout(editor, 'idea') }} title="Цветная врезка (/врезка)">
+            <Lightbulb size={14} />
           </button>
           <span className="rt-sep" />
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(IMAGE_ACCEPT) }} title="Вставить фото / GIF (также Ctrl+V)">
@@ -593,7 +727,7 @@ export function RichDocEditor({
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(AUDIO_ACCEPT) }} title="Вставить звук / музыку (.mp3, .wav, .ogg)">
             <Volume2 size={14} />
           </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().insertContent('[[').run() }} title="Упомянуть задачу с доски ([[)">
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку, мудборд или задачу ([[)">
             <Link2 size={14} />
           </button>
         </div>
@@ -640,36 +774,51 @@ export function RichDocEditor({
 
       {popup?.kind === 'wiki' && createPortal(
         <div className="slash-menu glass" style={{ left: popup.left, top: popup.top }}>
-          <div className="slash-head">Ссылка на задачу</div>
-          {filteredWiki.map((t, idx) => (
-            <button
-              key={t.id}
-              type="button"
-              className={'slash-item' + (idx === menuIdx ? ' on' : '')}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                applyWikiRef.current(editor, t.title)
-              }}
-            >
-              <span className="dot" style={{ background: prio(t.priority).color }} />
-              <span className="slash-label">{t.title}</span>
-            </button>
+          {filteredWiki.map((opt, idx) => (
+            <div key={opt.kind + ':' + ('id' in opt ? opt.id : opt.title)}>
+              {idx === firstNoteIdx && <div className="slash-head">Заметки и мудборды</div>}
+              {idx === firstTaskIdx && <div className="slash-head">Задачи с доски</div>}
+              {idx === firstCreateIdx && <div className="slash-head">Создать</div>}
+              <button
+                type="button"
+                className={'slash-item' + (idx === menuIdx ? ' on' : '') + (opt.kind.startsWith('create-') ? ' create' : '')}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  applyWikiRef.current(editor, opt)
+                }}
+              >
+                {opt.kind === 'note' ? (
+                  <>
+                    <span className="slash-ic" style={{ fontSize: 13 }}>{opt.icon}</span>
+                    <span className="slash-meta">
+                      <span className="slash-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                        <span>{opt.title}</span>
+                        {opt.isMb && <LayoutGrid size={11} style={{ opacity: 0.7 }} />}
+                      </span>
+                      {opt.folderName && <span className="slash-hint">{opt.folderName}</span>}
+                    </span>
+                  </>
+                ) : opt.kind === 'task' ? (
+                  <>
+                    <span className="dot" style={{ background: prio(opt.priority).color }} />
+                    <span className="slash-label">{opt.title}</span>
+                  </>
+                ) : opt.kind === 'create-note' ? (
+                  <>
+                    <Plus size={14} />
+                    <span className="slash-label">Создать заметку «{opt.title}»</span>
+                  </>
+                ) : (
+                  <>
+                    <Plus size={14} />
+                    <span className="slash-label">Создать задачу «{opt.title}»</span>
+                  </>
+                )}
+              </button>
+            </div>
           ))}
-          {popup.query.trim() && !filteredWiki.some((t) => t.title.toLowerCase() === popup.query.trim().toLowerCase()) && (
-            <button
-              type="button"
-              className={'slash-item create' + (menuIdx === filteredWiki.length ? ' on' : '')}
-              onMouseDown={(e) => {
-                e.preventDefault()
-                applyWikiRef.current(editor, popup.query.trim(), true)
-              }}
-            >
-              <Plus size={14} />
-              <span className="slash-label">Создать «{popup.query.trim()}»</span>
-            </button>
-          )}
-          {filteredWiki.length === 0 && !popup.query.trim() && (
-            <div className="muted" style={{ padding: '6px 10px', fontSize: 12 }}>Начните вводить название задачи…</div>
+          {filteredWiki.length === 0 && (
+            <div className="muted" style={{ padding: '6px 10px', fontSize: 12 }}>Начните вводить название заметки или задачи…</div>
           )}
         </div>,
         document.body,

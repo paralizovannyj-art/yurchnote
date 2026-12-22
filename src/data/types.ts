@@ -27,7 +27,7 @@ export interface NoteFolder {
 }
 export interface Note {
   id: string; title: string; content: string; icon: string; folder: string; folder_id: string | null; pinned: boolean
-  position: number; updated_by: string | null; updated_at: string; created_at: string
+  position: number; cover_url?: string | null; cover_y?: number; updated_by: string | null; updated_at: string; created_at: string
 }
 export interface Notification {
   id: string; user_id: string; actor_id: string | null; task_id: string

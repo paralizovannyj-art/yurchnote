@@ -1,14 +1,32 @@
-import { isValidElement, type ReactNode } from 'react'
+import { isValidElement, useState, type ReactNode } from 'react'
+import { useNavigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
-import { Check, Loader2, Plus } from 'lucide-react'
+import { Check, ChevronRight, LayoutGrid, Loader2, Plus } from 'lucide-react'
 import { useStore } from '../store'
 import { prio, useOpenTask } from './ui'
 import { createTask } from '../lib/tasks'
+import { requestOpenNote } from '../lib/notesNav'
+import { isMoodboardContent } from '../lib/moodboard'
+import { uid } from '../lib/positions'
 import { mediaKindFromSrc } from '../lib/media'
 import { openLightbox } from './ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from './MediaPlayers'
+import {
+  isMarkdownTableDivider,
+  isMarkdownTableRow,
+  parseCalloutVariant,
+  splitTableCells,
+  type CalloutVariant,
+} from './editor/markdownCodec'
 
 const SAFE_DATA_MEDIA_RE = /^data:(?:image\/(?:png|jpe?g|gif|webp|avif)|video\/(?:mp4|webm)|audio\/(?:mpeg|mp3|wav|x-wav|wave|vnd\.wave|ogg)|application\/ogg);base64,[a-zA-Z0-9+/=]+$/
+
+const CALLOUT_EMOJI: Record<CalloutVariant, string> = {
+  idea: '💡',
+  warn: '⚠️',
+  game: '🎮',
+  info: '🔧',
+}
 
 function safeUrlTransform(url: string): string {
   const trimmed = url.trim()
@@ -46,6 +64,13 @@ function replaceWikiOutsideCode(line: string): string {
       return part.replace(/\[\[([^\]\n]+)\]\]/g, (_m, raw: string) => {
         const trimmed = raw.trim()
         if (!trimmed) return _m
+        if (/^note:/i.test(trimmed)) {
+          const rest = trimmed.slice(5).trim()
+          const pipeIdx = rest.indexOf('|')
+          const display = (pipeIdx >= 0 ? rest.slice(pipeIdx + 1).trim() : rest) || 'Заметка'
+          const safeLabel = display.replace(/[\\[\]]/g, '\\$&')
+          return `[${safeLabel}](#noteref:${encodeURIComponent(rest)})`
+        }
         const safeLabel = trimmed.replace(/[\\[\]]/g, '\\$&')
         return `[${safeLabel}](#taskref:${encodeURIComponent(trimmed)})`
       })
@@ -53,7 +78,7 @@ function replaceWikiOutsideCode(line: string): string {
     .join('')
 }
 
-function preprocessMarkdown(md: string): string {
+function preprocessMarkdown(md: string, lineOffset = 0): string {
   const lines = md.split('\n')
   let fence: string | null = null
   return lines
@@ -70,11 +95,97 @@ function preprocessMarkdown(md: string): string {
       const cbMatch = out.match(TASK_LINE_RE)
       if (cbMatch) {
         const checked = cbMatch[2].toLowerCase() === 'x' ? '1' : '0'
-        out = `${cbMatch[1]}[chk](#cb:${idx}:${checked})${cbMatch[3]}`
+        out = `${cbMatch[1]}[chk](#cb:${lineOffset + idx}:${checked})${cbMatch[3]}`
       }
       return replaceWikiOutsideCode(out)
     })
     .join('\n')
+}
+
+type Segment =
+  | { kind: 'md'; text: string; startLine: number }
+  | { kind: 'table'; headers: string[]; rows: string[][] }
+  | { kind: 'toggle'; summary: string; defaultOpen: boolean; body: string; bodyStartLine: number }
+
+function splitMarkdownSegments(md: string): Segment[] {
+  const lines = md.replace(/\r\n/g, '\n').split('\n')
+  const segments: Segment[] = []
+  let buf: string[] = []
+  let bufStart = 0
+  let fence: string | null = null
+  let i = 0
+
+  const flushBuf = () => {
+    if (buf.length > 0) {
+      segments.push({ kind: 'md', text: buf.join('\n'), startLine: bufStart })
+      buf = []
+    }
+  }
+
+  while (i < lines.length) {
+    const line = lines[i]
+    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
+    if (fenceMatch) {
+      const marker = fenceMatch[1][0]
+      if (!fence) fence = marker
+      else if (fence === marker) fence = null
+      if (buf.length === 0) bufStart = i
+      buf.push(line)
+      i++
+      continue
+    }
+
+    if (!fence) {
+      // Collapsible toggle block
+      const toggleOpen = line.match(/^\s*:::(toggle(?:-closed)?)(?:\s+(.*))?$/i)
+      if (toggleOpen) {
+        flushBuf()
+        const defaultOpen = !toggleOpen[1].toLowerCase().endsWith('-closed')
+        const summary = (toggleOpen[2] ?? '').trim() || 'Спойлер'
+        const bodyStartLine = i + 1
+        const inner: string[] = []
+        let depth = 1
+        i++
+        while (i < lines.length && depth > 0) {
+          if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
+            depth++
+            inner.push(lines[i])
+          } else if (/^\s*:::\s*$/.test(lines[i])) {
+            depth--
+            if (depth > 0) inner.push(lines[i])
+          } else {
+            inner.push(lines[i])
+          }
+          i++
+        }
+        segments.push({ kind: 'toggle', summary, defaultOpen, body: inner.join('\n'), bodyStartLine })
+        continue
+      }
+
+      // GFM Table
+      if (i + 1 < lines.length && isMarkdownTableRow(line) && isMarkdownTableDivider(lines[i + 1])) {
+        flushBuf()
+        const headers = splitTableCells(line)
+        const colCount = Math.max(1, headers.length)
+        i += 2
+        const rows: string[][] = []
+        while (i < lines.length && isMarkdownTableRow(lines[i]) && !isMarkdownTableDivider(lines[i])) {
+          const cells = splitTableCells(lines[i])
+          rows.push(Array.from({ length: colCount }, (_, idx) => cells[idx] ?? ''))
+          i++
+        }
+        segments.push({ kind: 'table', headers, rows })
+        continue
+      }
+    }
+
+    if (buf.length === 0) bufStart = i
+    buf.push(line)
+    i++
+  }
+
+  flushBuf()
+  return segments
 }
 
 function hasCheckboxChild(children: ReactNode): boolean {
@@ -86,6 +197,103 @@ function hasCheckboxChild(children: ReactNode): boolean {
     if (props.children && hasCheckboxChild(props.children)) return true
   }
   return false
+}
+
+function extractCalloutFromBlockquote(children: ReactNode): { variant: CalloutVariant; rest: ReactNode } | null {
+  const arr = (Array.isArray(children) ? children : [children]).filter((c) => !(typeof c === 'string' && !c.trim()))
+  if (arr.length === 0) return null
+  const first = arr[0]
+  if (!isValidElement(first)) return null
+  const firstProps = first.props as { children?: ReactNode }
+  const firstKids = Array.isArray(firstProps.children) ? [...firstProps.children] : [firstProps.children]
+  const headText = typeof firstKids[0] === 'string' ? firstKids[0] : ''
+  const m = headText.match(/^\s*\[!(IDEA|WARN|WARNING|GAME|GAMEPLAY|INFO|NOTE|TECH)\]\s*(.*)$/is)
+  if (!m) return null
+  const variant = parseCalloutVariant(m[1])
+  if (!variant) return null
+  const remainder = m[2] ?? ''
+  firstKids[0] = remainder
+  const cleanedFirstKids = firstKids.filter((k) => k !== '' && k !== null && k !== undefined)
+  const restNodes: ReactNode[] = []
+  if (cleanedFirstKids.length > 0) {
+    restNodes.push(<p key="co-first">{cleanedFirstKids}</p>)
+  }
+  restNodes.push(...arr.slice(1))
+  return { variant, rest: restNodes }
+}
+
+function NoteRefChip({ raw }: { raw: string }) {
+  const { notes, note_folders, add, me } = useStore()
+  const { close } = useOpenTask()
+  const navigate = useNavigate()
+
+  const pipeIdx = raw.indexOf('|')
+  const noteId = pipeIdx >= 0 ? raw.slice(0, pipeIdx).trim() : ''
+  const title = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() : raw.trim()
+
+  const found =
+    (noteId ? notes.find((n) => n.id === noteId) : undefined) ??
+    (title ? notes.find((n) => n.title.trim().toLowerCase() === title.toLowerCase()) : undefined)
+
+  if (found) {
+    const isMb = isMoodboardContent(found.content)
+    const folder = found.folder_id ? note_folders.find((f) => f.id === found.folder_id) : undefined
+    return (
+      <button
+        type="button"
+        className={'note-ref' + (isMb ? ' moodboard' : '')}
+        title={folder ? `${found.title} · Папка: ${folder.name}` : found.title}
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          requestOpenNote(found.id)
+          close()
+          navigate('/notes')
+        }}
+      >
+        <span className="note-ref-ic">{found.icon || (isMb ? '🖼️' : '📄')}</span>
+        <span>{found.title}</span>
+        {isMb && <LayoutGrid size={11} className="note-ref-mb" />}
+      </button>
+    )
+  }
+
+  const label = title || 'Заметка'
+  return (
+    <button
+      type="button"
+      className="note-ref missing"
+      title={`Заметка «${label}» не найдена — нажмите, чтобы создать`}
+      onClick={(e) => {
+        e.preventDefault()
+        e.stopPropagation()
+        const now = new Date().toISOString()
+        const id = uid()
+        const maxPos = notes.reduce((acc, n) => Math.max(acc, n.position ?? 0), 0)
+        add('notes', {
+          id,
+          title: label,
+          content: '',
+          icon: '📄',
+          folder: '',
+          folder_id: null,
+          pinned: false,
+          position: maxPos + 1,
+          cover_url: null,
+          cover_y: 50,
+          updated_by: me?.id ?? null,
+          updated_at: now,
+          created_at: now,
+        })
+        requestOpenNote(id)
+        close()
+        navigate('/notes')
+      }}
+    >
+      <Plus size={11} />
+      <span>{label}</span>
+    </button>
+  )
 }
 
 function TaskRefChip({ raw }: { raw: string }) {
@@ -138,18 +346,69 @@ function TaskRefChip({ raw }: { raw: string }) {
   )
 }
 
-export function MarkdownView({
-  children,
+function ToggleBlockView({
+  summary,
+  defaultOpen,
+  body,
+  bodyStartLine,
   onToggleCheckbox,
 }: {
-  children: string
+  summary: string
+  defaultOpen: boolean
+  body: string
+  bodyStartLine: number
   onToggleCheckbox?: (lineIndex: number) => void
 }) {
-  const processed = preprocessMarkdown(children)
+  const [open, setOpen] = useState(defaultOpen)
+  return (
+    <div className={'doc-toggle readonly' + (open ? ' is-open' : '')}>
+      <div className="doc-toggle-head">
+        <button type="button" className="doc-toggle-arrow" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+          <ChevronRight size={15} />
+        </button>
+        <button type="button" className="doc-toggle-title" onClick={() => setOpen((v) => !v)}>
+          {summary}
+        </button>
+      </div>
+      {open && (
+        <div className="doc-toggle-body">
+          <MarkdownView
+            onToggleCheckbox={onToggleCheckbox ? (idx) => onToggleCheckbox(bodyStartLine + idx) : undefined}
+          >
+            {body}
+          </MarkdownView>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MarkdownSegment({
+  text,
+  startLine,
+  onToggleCheckbox,
+}: {
+  text: string
+  startLine: number
+  onToggleCheckbox?: (lineIndex: number) => void
+}) {
+  const processed = preprocessMarkdown(text, startLine)
   return (
     <ReactMarkdown
       urlTransform={safeUrlTransform}
       components={{
+        blockquote: ({ node: _node, children: bqChildren, ...props }) => {
+          const callout = extractCalloutFromBlockquote(bqChildren)
+          if (callout) {
+            return (
+              <div className={`doc-callout readonly tone-${callout.variant}`}>
+                <span className="doc-callout-icon" aria-hidden>{CALLOUT_EMOJI[callout.variant]}</span>
+                <div className="doc-callout-body">{callout.rest}</div>
+              </div>
+            )
+          }
+          return <blockquote {...props}>{bqChildren}</blockquote>
+        },
         li: ({ node: _node, children: liChildren, ...props }) => (
           <li {...props} className={hasCheckboxChild(liChildren) ? 'task-li' : undefined}>
             {liChildren}
@@ -202,6 +461,10 @@ export function MarkdownView({
               />
             )
           }
+          if (href && href.startsWith('#noteref:')) {
+            const raw = decodeURIComponent(href.slice('#noteref:'.length))
+            return <NoteRefChip raw={raw} />
+          }
           if (href && href.startsWith('#taskref:')) {
             const raw = decodeURIComponent(href.slice('#taskref:'.length))
             return <TaskRefChip raw={raw} />
@@ -212,5 +475,67 @@ export function MarkdownView({
     >
       {processed}
     </ReactMarkdown>
+  )
+}
+
+export function MarkdownView({
+  children,
+  onToggleCheckbox,
+}: {
+  children: string
+  onToggleCheckbox?: (lineIndex: number) => void
+}) {
+  const segments = splitMarkdownSegments(children)
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.kind === 'table') {
+          return (
+            <div key={idx} className="doc-table-card readonly">
+              <div className="dt-scroll">
+                <table className="dt-table">
+                  <thead>
+                    <tr>
+                      {seg.headers.map((h, ci) => (
+                        <th key={ci}><span className="dt-text head">{h || '—'}</span></th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {seg.rows.map((row, ri) => (
+                      <tr key={ri}>
+                        {row.map((cell, ci) => (
+                          <td key={ci}><span className="dt-text">{cell}</span></td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )
+        }
+        if (seg.kind === 'toggle') {
+          return (
+            <ToggleBlockView
+              key={idx}
+              summary={seg.summary}
+              defaultOpen={seg.defaultOpen}
+              body={seg.body}
+              bodyStartLine={seg.bodyStartLine}
+              onToggleCheckbox={onToggleCheckbox}
+            />
+          )
+        }
+        return (
+          <MarkdownSegment
+            key={idx}
+            text={seg.text}
+            startLine={seg.startLine}
+            onToggleCheckbox={onToggleCheckbox}
+          />
+        )
+      })}
+    </>
   )
 }

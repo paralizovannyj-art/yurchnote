@@ -1,10 +1,11 @@
 import { NavLink } from 'react-router-dom'
-import { Kanban, NotebookText, Settings, Sun, Moon, LogOut } from 'lucide-react'
+import { Kanban, NotebookText, Search, Settings, Sun, Moon, LogOut } from 'lucide-react'
 import { useStore } from '../store'
 import { api } from '../data'
 import { Avatar } from './ui'
 import { NotificationBell } from './NotificationBell'
 import { Logo } from './Logo'
+import { openSpotlight } from './SpotlightModal'
 import { useTheme } from '../lib/theme'
 
 const links = [
@@ -23,6 +24,11 @@ export function Sidebar() {
         <span className="brand-title">YurchNote</span>
         <NotificationBell />
       </div>
+      <button type="button" className="sidebar-search-btn" onClick={openSpotlight} title="Быстрый поиск (Ctrl+K)" aria-label="Быстрый поиск">
+        <Search size={15} />
+        <span>Поиск</span>
+        <kbd>Ctrl K</kbd>
+      </button>
       {links.map(({ to, label, icon: Icon, end }) => (
         <NavLink key={to} to={to} end={end} title={label} aria-label={label} className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}>
           <Icon size={17} /><span>{label}</span>

@@ -1,7 +1,66 @@
 import type { JSONContent } from '@tiptap/react'
 import { mediaKindFromSrc } from '../../lib/media'
 
+export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
+
 const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
+
+export function splitTableCells(line: string): string[] {
+  let s = line.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1)
+  const cells: string[] = []
+  let cur = ''
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]
+    if (ch === '\\' && s[i + 1] === '|') {
+      cur += '|'
+      i++
+    } else if (ch === '|') {
+      cells.push(cur.trim())
+      cur = ''
+    } else {
+      cur += ch
+    }
+  }
+  cells.push(cur.trim())
+  return cells
+}
+
+export function isMarkdownTableRow(line: string): boolean {
+  const t = line.trim()
+  if (!t || !t.includes('|')) return false
+  if (!t.startsWith('|') && !t.endsWith('|')) return false
+  return splitTableCells(t).length >= 1
+}
+
+export function isMarkdownTableDivider(line: string): boolean {
+  const t = line.trim()
+  if (!t || !t.includes('|')) return false
+  const cells = splitTableCells(t)
+  if (cells.length === 0) return false
+  return cells.every((c) => /^:?-{2,}:?$/.test(c.trim()))
+}
+
+function escapeTableCell(cell: string): string {
+  return String(cell ?? '').replace(/\r?\n/g, ' ').replace(/\|/g, '\\|').trim()
+}
+
+export function parseCalloutVariant(raw: string): CalloutVariant | null {
+  const tag = raw.trim().toUpperCase()
+  if (tag === 'IDEA') return 'idea'
+  if (tag === 'WARN' || tag === 'WARNING') return 'warn'
+  if (tag === 'GAME' || tag === 'GAMEPLAY') return 'game'
+  if (tag === 'INFO' || tag === 'NOTE' || tag === 'TECH') return 'info'
+  return null
+}
+
+function calloutTag(variant: string): string {
+  if (variant === 'warn') return 'WARN'
+  if (variant === 'game') return 'GAME'
+  if (variant === 'info') return 'INFO'
+  return 'IDEA'
+}
 
 function parseImageAlt(rawAlt: string): { alt: string; width: number | null } {
   const m = rawAlt.match(/^(.*?)\|w=(\d{2,4})$/)
@@ -48,7 +107,16 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
   while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > i) pushText(text.slice(i, match.index))
     if (match[2] !== undefined) {
-      out.push({ type: 'taskRef', attrs: { title: match[2].trim() } })
+      const raw = match[2].trim()
+      if (/^note:/i.test(raw)) {
+        const rest = raw.slice(5).trim()
+        const pipeIdx = rest.indexOf('|')
+        const noteId = pipeIdx >= 0 ? rest.slice(0, pipeIdx).trim() : ''
+        const title = pipeIdx >= 0 ? rest.slice(pipeIdx + 1).trim() : rest
+        out.push({ type: 'noteRef', attrs: { noteId, title } })
+      } else {
+        out.push({ type: 'taskRef', attrs: { title: raw } })
+      }
     } else if (match[3] !== undefined) {
       pushText(match[3], [{ type: 'code' }])
     } else if (match[4] !== undefined) {
@@ -142,6 +210,56 @@ export function markdownToDoc(md: string): JSONContent {
       continue
     }
 
+    // Collapsible toggle block (:::toggle Summary ... :::)
+    const toggleOpen = line.match(/^\s*:::(toggle(?:-closed)?)(?:\s+(.*))?$/i)
+    if (toggleOpen) {
+      const open = !toggleOpen[1].toLowerCase().endsWith('-closed')
+      const summary = (toggleOpen[2] ?? '').trim() || 'Спойлер'
+      const innerLines: string[] = []
+      let depth = 1
+      i++
+      while (i < lines.length && depth > 0) {
+        if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
+          depth++
+          innerLines.push(lines[i])
+        } else if (/^\s*:::\s*$/.test(lines[i])) {
+          depth--
+          if (depth > 0) innerLines.push(lines[i])
+        } else {
+          innerLines.push(lines[i])
+        }
+        i++
+      }
+      const innerBody = innerLines.join('\n').trim()
+      const innerDoc = innerBody ? markdownToDoc(innerBody).content : undefined
+      blocks.push({
+        type: 'docToggle',
+        attrs: { summary, open },
+        content: innerDoc && innerDoc.length > 0 ? innerDoc : [{ type: 'paragraph' }],
+      })
+      continue
+    }
+
+    // Markdown GFM Table
+    if (i + 1 < lines.length && isMarkdownTableRow(line) && isMarkdownTableDivider(lines[i + 1])) {
+      const headers = splitTableCells(line)
+      const colCount = Math.max(1, headers.length)
+      i += 2
+      const rows: string[][] = []
+      while (i < lines.length && isMarkdownTableRow(lines[i]) && !isMarkdownTableDivider(lines[i])) {
+        const rawCells = splitTableCells(lines[i])
+        const normalized = Array.from({ length: colCount }, (_, idx) => rawCells[idx] ?? '')
+        rows.push(normalized)
+        i++
+      }
+      if (rows.length === 0) rows.push(Array.from({ length: colCount }, () => ''))
+      blocks.push({
+        type: 'docTable',
+        attrs: { headers, rows },
+      })
+      continue
+    }
+
     // Horizontal rule
     if (/^\s*(?:---|\*\*\*|___)\s*$/.test(line)) {
       blocks.push({ type: 'horizontalRule' })
@@ -159,12 +277,27 @@ export function markdownToDoc(md: string): JSONContent {
       continue
     }
 
-    // Blockquote
+    // Blockquote or Callout (> [!IDEA|WARN|GAME|INFO])
     if (/^\s*>\s?/.test(line)) {
       const quoteLines: string[] = []
       while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ''))
         i++
+      }
+      const calloutMatch = quoteLines[0]?.match(/^\[!(IDEA|WARN|WARNING|GAME|GAMEPLAY|INFO|NOTE|TECH)\]\s*(.*)$/i)
+      if (calloutMatch) {
+        const variant = parseCalloutVariant(calloutMatch[1]) ?? 'idea'
+        const restLines: string[] = []
+        if (calloutMatch[2]?.trim()) restLines.push(calloutMatch[2].trim())
+        restLines.push(...quoteLines.slice(1))
+        const bodyMd = restLines.join('\n').trim()
+        const innerDoc = bodyMd ? markdownToDoc(bodyMd).content : undefined
+        blocks.push({
+          type: 'docCallout',
+          attrs: { variant },
+          content: innerDoc && innerDoc.length > 0 ? innerDoc : [{ type: 'paragraph' }],
+        })
+        continue
       }
       const qBlocks: JSONContent[] = []
       quoteLines.forEach((ql) => {
@@ -222,6 +355,8 @@ export function markdownToDoc(md: string): JSONContent {
       i < lines.length &&
       lines[i].trim() &&
       !/^\s*```/.test(lines[i]) &&
+      !/^\s*:::/.test(lines[i]) &&
+      !(i + 1 < lines.length && isMarkdownTableRow(lines[i]) && isMarkdownTableDivider(lines[i + 1])) &&
       !/^\s*(?:---|\*\*\*|___)\s*$/.test(lines[i]) &&
       !/^#{1,3}\s+/.test(lines[i]) &&
       !/^\s*>\s?/.test(lines[i]) &&
@@ -245,6 +380,14 @@ function serializeInline(nodes?: JSONContent[]): string {
       if (node.type === 'taskRef') {
         const title = String(node.attrs?.title ?? '').trim()
         return title ? `[[${title}]]` : ''
+      }
+      if (node.type === 'noteRef') {
+        const noteId = String(node.attrs?.noteId ?? '').trim()
+        const title = String(node.attrs?.title ?? '').trim()
+        if (noteId && title) return `[[note:${noteId}|${title}]]`
+        if (title) return `[[note:${title}]]`
+        if (noteId) return `[[note:${noteId}|Заметка]]`
+        return ''
       }
       if (node.type === 'text') {
         let out = node.text ?? ''
@@ -295,6 +438,34 @@ function serializeBlock(node: JSONContent): string {
       if (!src || src.startsWith('blob:')) return ''
       const alt = String(node.attrs?.alt ?? 'звук').replace(/[[\]()]/g, '')
       return `![${alt}](${src})`
+    }
+    case 'docTable': {
+      const rawHeaders = Array.isArray(node.attrs?.headers) ? (node.attrs.headers as unknown[]).map(String) : ['Параметр', 'Значение']
+      const headers = rawHeaders.length > 0 ? rawHeaders : ['Параметр', 'Значение']
+      const colCount = headers.length
+      const rawRows = Array.isArray(node.attrs?.rows) ? (node.attrs.rows as unknown[]) : []
+      const rows = rawRows.map((r) => {
+        const arr = Array.isArray(r) ? r.map(String) : []
+        return Array.from({ length: colCount }, (_, idx) => arr[idx] ?? '')
+      })
+      const headLine = `| ${headers.map(escapeTableCell).join(' | ')} |`
+      const divLine = `| ${headers.map(() => '---').join(' | ')} |`
+      const bodyLines = (rows.length > 0 ? rows : [Array.from({ length: colCount }, () => '')])
+        .map((r) => `| ${r.map(escapeTableCell).join(' | ')} |`)
+      return [headLine, divLine, ...bodyLines].join('\n')
+    }
+    case 'docCallout': {
+      const tag = calloutTag(String(node.attrs?.variant ?? 'idea'))
+      const body = docToMarkdown({ type: 'doc', content: node.content ?? [] })
+      if (!body) return `> [!${tag}]\n> `
+      const quoted = body.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')
+      return `> [!${tag}]\n${quoted}`
+    }
+    case 'docToggle': {
+      const tag = node.attrs?.open === false ? 'toggle-closed' : 'toggle'
+      const summary = String(node.attrs?.summary ?? 'Спойлер').replace(/\r?\n/g, ' ').trim() || 'Спойлер'
+      const body = docToMarkdown({ type: 'doc', content: node.content ?? [] })
+      return `:::${tag} ${summary}\n${body}\n:::`
     }
     case 'bulletList':
       return (node.content ?? [])

@@ -5,6 +5,7 @@ import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
 import { ImageLightbox } from './components/ImageLightbox'
 import { TaskContextMenu } from './components/TaskContextMenu'
+import { SpotlightModal, toggleSpotlight } from './components/SpotlightModal'
 import LoginPage from './features/auth/LoginPage'
 import BoardPage from './features/board/BoardPage'
 import NotesPage from './features/notes/NotesPage'
@@ -22,10 +23,15 @@ export default function App() {
   useEffect(() => {
     if (!me) return
     const h = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK')) {
+        e.preventDefault()
+        toggleSpotlight()
+        return
+      }
       const el = e.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
-      if (document.querySelector('.overlay, .ctx-menu, .notif-popover')) return
+      if (document.querySelector('.overlay, .spotlight-overlay, .ctx-menu, .notif-popover')) return
       if (e.key.toLowerCase() === 'n' || e.code === 'KeyN') {
         e.preventDefault()
         const t = createTask('Новая задача')
@@ -65,6 +71,7 @@ export default function App() {
           <TaskDrawer />
           <TaskContextMenu />
           <ImageLightbox />
+          <SpotlightModal />
           <Toasts />
         </div>
       )}
