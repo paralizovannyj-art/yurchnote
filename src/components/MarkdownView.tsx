@@ -1,4 +1,4 @@
-import { isValidElement, useState, type ReactNode } from 'react'
+import { createContext, isValidElement, useContext, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import ReactMarkdown from 'react-markdown'
 import { Check, ChevronRight, LayoutGrid, Loader2, Plus } from 'lucide-react'
@@ -10,11 +10,15 @@ import { isMoodboardContent } from '../lib/moodboard'
 import { uid } from '../lib/positions'
 import { mediaKindFromSrc } from '../lib/media'
 import { nextFence } from '../lib/markdownText'
+import { markTextColors, rehypeTextColor } from '../lib/textColors'
+import { scrollToHeading, type DocHeading } from '../lib/headings'
+import { TocList } from './TocList'
 import { openLightbox } from './ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from './MediaPlayers'
 import {
   isMarkdownTableDivider,
   isMarkdownTableRow,
+  markdownToDoc,
   parseCalloutVariant,
   splitTableCells,
   type CalloutVariant,
@@ -93,7 +97,9 @@ function preprocessMarkdown(md: string, lineOffset = 0): string {
         const checked = cbMatch[2].toLowerCase() === 'x' ? '1' : '0'
         out = `${cbMatch[1]}[chk](#cb:${lineOffset + idx}:${checked})${cbMatch[3]}`
       }
-      return replaceWikiOutsideCode(out)
+      const toc = out.match(/^([\s>]*)\[\[toc\]\]\s*$/i)
+      if (toc) return `${toc[1]}[toc](#toc)`
+      return replaceWikiOutsideCode(markTextColors(out))
     })
     .join('\n')
 }
@@ -382,6 +388,45 @@ function ToggleBlockView({
   )
 }
 
+// Весь текст целиком: оглавление внутри спойлера видит заголовки всего документа
+const RootMarkdown = createContext<string | null>(null)
+
+type DocJson = ReturnType<typeof markdownToDoc>
+
+function collectHeadings(node: DocJson, out: DocHeading[] = []): DocHeading[] {
+  if (node.type === 'heading') {
+    const text = plainText(node).trim()
+    if (text) out.push({ id: `h-${out.length}`, level: Number(node.attrs?.level ?? 1), text, pos: out.length })
+  } else {
+    node.content?.forEach((c) => collectHeadings(c, out))
+  }
+  return out
+}
+
+function plainText(node: DocJson): string {
+  return node.text ?? (node.content ?? []).map(plainText).join('')
+}
+
+function TocView() {
+  const md = useContext(RootMarkdown) ?? ''
+  const headings = useMemo(() => collectHeadings(markdownToDoc(md)), [md])
+  const [root, setRoot] = useState<HTMLElement | null>(null)
+  const pick = (index: number) => {
+    // Заголовки свёрнутых спойлеров не отрисованы, поэтому сверяем по тексту, а не по общему номеру
+    const { level, text } = headings[index]
+    const nth = headings.slice(0, index).filter((h) => h.level === level && h.text === text).length
+    const same = Array.from(root?.closest('.md')?.querySelectorAll<HTMLElement>(`h${level}`) ?? [])
+      .filter((h) => h.textContent?.trim() === text)
+    const el = same[nth] ?? same[same.length - 1]
+    if (el) scrollToHeading(el)
+  }
+  return (
+    <span ref={setRoot} className="doc-toc readonly" role="navigation" aria-label="Оглавление" onClick={(e: MouseEvent) => e.stopPropagation()}>
+      <TocList headings={headings} onPick={pick} />
+    </span>
+  )
+}
+
 function MarkdownSegment({
   text,
   startLine,
@@ -395,6 +440,7 @@ function MarkdownSegment({
   return (
     <ReactMarkdown
       urlTransform={safeUrlTransform}
+      rehypePlugins={[rehypeTextColor]}
       components={{
         blockquote: ({ node: _node, children: bqChildren, ...props }) => {
           const callout = extractCalloutFromBlockquote(bqChildren)
@@ -446,6 +492,7 @@ function MarkdownSegment({
           )
         },
         a: ({ node: _node, href, children: aChildren, ...props }) => {
+          if (href === '#toc') return <TocView />
           if (href && href.startsWith('#cb:')) {
             const [, lineStr, checkedStr] = href.split(':')
             const lineIndex = Number(lineStr)
@@ -485,8 +532,9 @@ export function MarkdownView({
   onToggleCheckbox?: (lineIndex: number) => void
 }) {
   const segments = splitMarkdownSegments(children)
+  const root = useContext(RootMarkdown)
   return (
-    <>
+    <RootMarkdown.Provider value={root ?? children}>
       {segments.map((seg, idx) => {
         if (seg.kind === 'table') {
           return (
@@ -535,6 +583,6 @@ export function MarkdownView({
           />
         )
       })}
-    </>
+    </RootMarkdown.Provider>
   )
 }

@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { api } from './data'
+import { stripNoteSyntax } from './lib/textColors'
 import { mediaKindFromSrc } from './lib/media'
 import { mergeText } from './lib/merge'
 import { uid } from './lib/positions'
@@ -127,7 +128,7 @@ let unsub: (() => void) | null = null
 let tid = 0
 
 function commentPreview(raw: string): string {
-  const cleaned = raw
+  const cleaned = stripNoteSyntax(raw)
     .replace(/!\[[^\]]*\]\(([^)]+)\)/g, (_m, url: string) => {
       const k = mediaKindFromSrc(url)
       return k === 'video' ? '[Видео]' : k === 'audio' ? '[Аудио]' : '[Изображение]'

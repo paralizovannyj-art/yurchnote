@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Node, mergeAttributes } from '@tiptap/core'
-import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react'
+import { Mark, Node, mergeAttributes, type Editor } from '@tiptap/core'
+import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type NodeViewProps } from '@tiptap/react'
 import { Check, ChevronRight, LayoutGrid, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react'
 import { useStore } from '../../store'
 import { prio, useOpenTask } from '../ui'
@@ -11,7 +11,82 @@ import { isMoodboardContent } from '../../lib/moodboard'
 import { uid } from '../../lib/positions'
 import { openLightbox } from '../ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from '../MediaPlayers'
+import { TocList } from '../TocList'
+import { isTextColor } from '../../lib/textColors'
+import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import type { CalloutVariant } from './markdownCodec'
+
+export function extractHeadings(editor: Editor): DocHeading[] {
+  const out: DocHeading[] = []
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      const text = node.textContent.trim()
+      if (text) out.push({ id: `h-${pos}`, level: Number(node.attrs.level ?? 1), text, pos })
+    }
+  })
+  return out
+}
+
+export const TextColor = Mark.create({
+  name: 'textColor',
+
+  addAttributes() {
+    return {
+      color: {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-text-color'),
+        renderHTML: ({ color }) => (isTextColor(color) ? { 'data-text-color': color, class: `tc tc-${color}` } : {}),
+      },
+    }
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-text-color]', getAttrs: (el) => (isTextColor(el.getAttribute('data-text-color')) ? null : false) }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', HTMLAttributes, 0]
+  },
+})
+
+function DocTocView({ deleteNode, selected, editor }: NodeViewProps) {
+  const headings = useEditorState({ editor, selector: ({ editor: ed }) => extractHeadings(ed) })
+  return (
+    <NodeViewWrapper className={'doc-toc' + (selected ? ' selected' : '')} contentEditable={false}>
+      <TocList
+        headings={headings}
+        onPick={(i) => {
+          const dom = editor.view.nodeDOM(headings[i].pos)
+          if (dom instanceof HTMLElement) scrollToHeading(dom)
+        }}
+      />
+      {editor.isEditable && (
+        <button type="button" className="doc-toc-del" onClick={deleteNode} title="Удалить оглавление" aria-label="Удалить оглавление">
+          <Trash2 size={12} />
+        </button>
+      )}
+    </NodeViewWrapper>
+  )
+}
+
+export const DocToc = Node.create({
+  name: 'docToc',
+  group: 'block',
+  atom: true,
+  selectable: true,
+
+  parseHTML() {
+    return [{ tag: 'div[data-doc-toc]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes({ 'data-doc-toc': '' }, HTMLAttributes)]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(DocTocView)
+  },
+})
 
 export const CALLOUT_META: Record<CalloutVariant, { emoji: string; label: string }> = {
   idea: { emoji: '💡', label: 'Идея' },

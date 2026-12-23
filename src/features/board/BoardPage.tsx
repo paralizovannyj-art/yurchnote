@@ -8,6 +8,7 @@ import { SortableContext, horizontalListSortingStrategy, verticalListSortingStra
 import { CSS } from '@dnd-kit/utilities'
 import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
+import { stripNoteSyntax } from '../../lib/textColors'
 import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, Diamond,
   Eye, EyeOff, GripVertical, Image, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2, X,
@@ -670,7 +671,7 @@ export default function BoardPage() {
     return tasks.filter((t) => {
       if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
       if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
-      if (query && !(t.title + ' ' + unescapeMarkdown(t.description)).toLowerCase().includes(query)) return false
+      if (query && !(t.title + ' ' + unescapeMarkdown(stripNoteSyntax(t.description))).toLowerCase().includes(query)) return false
       if (assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
       if (priority && t.priority !== priority) return false
       if (labelFilter && !t.label_ids.includes(labelFilter)) return false

@@ -9,6 +9,7 @@ import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } 
 import { CSS } from '@dnd-kit/utilities'
 import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
+import { stripNoteSyntax } from '../../lib/textColors'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy,
@@ -823,7 +824,7 @@ function Editor({
             </div>
           )}
 
-          <div className={'gdd-page' + (isMoodboard ? ' moodboard' : '') + (wide ? ' wide' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
+          <div className={'gdd-page' + (isMoodboard ? ' moodboard' : '') + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
             <div className={'gdd-hero-wrap' + (coverPicker ? ' picker-open' : '')}>
               {cover.kind === 'none' && !locked && (
                 <div className="gdd-hero-hover-bar">
@@ -1133,7 +1134,7 @@ export default function NotesPage() {
   const [q, setQ] = useState('')
   const [folderFilter, setFolderFilter] = useState<string>('') // '' = all, '__none__' = uncategorized, or folder.id
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
-  const [listHidden, setListHidden] = useState(false)
+  const [listHidden, setListHidden] = useState(() => localStorage.getItem('notes-list-hidden') === '1')
   const [sel, setSel] = useState<string | null>(() => consumePendingNoteId())
   const [folderModal, setFolderModal] = useState<{ folder: NoteFolder | null; assignNoteId?: string } | null>(null)
   const [deletingFolder, setDeletingFolder] = useState<NoteFolder | null>(null)
@@ -1232,7 +1233,7 @@ export default function NotesPage() {
         const matchesFilter =
           !folderFilter ||
           (folderFilter === '__none__' ? fid === null : fid === folderFilter)
-        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : unescapeMarkdown(n.content)
+        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : unescapeMarkdown(stripNoteSyntax(n.content))
         const matchesQuery =
           !query ||
           (n.title + ' ' + searchableBody + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
@@ -1363,6 +1364,12 @@ export default function NotesPage() {
     })
   }
 
+  const toggleList = () => {
+    const next = !listHidden
+    localStorage.setItem('notes-list-hidden', next ? '1' : '0')
+    setListHidden(next)
+  }
+
   const allCollapsed = folders.length > 0 && folders.every((f) => collapsedFolders[f.id])
   const toggleCollapseAll = () => {
     const next: Record<string, boolean> = {}
@@ -1473,11 +1480,33 @@ export default function NotesPage() {
 
       <div className="page-body">
         <div className="notes">
-          {!listHidden && (
-            <div className="notes-list-wrap">
-              <div className="search" style={{ marginBottom: 8 }}>
-                <Search size={14} />
-                <input data-search className="input" style={{ width: '100%' }} placeholder="Поиск ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
+          {listHidden && (
+            <button
+              type="button"
+              className="notes-list-tab"
+              onClick={toggleList}
+              title="Показать папки и заметки"
+              aria-label="Показать папки и заметки"
+            >
+              <PanelLeftOpen size={15} />
+              <span>Показать папки и заметки</span>
+            </button>
+          )}
+          <div className={'notes-list-wrap' + (listHidden ? ' is-hidden' : '')} aria-hidden={listHidden}>
+              <div className="notes-list-head">
+                <div className="search">
+                  <Search size={14} />
+                  <input data-search={listHidden ? undefined : true} className="input" style={{ width: '100%' }} placeholder="Поиск ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={toggleList}
+                  title="Свернуть папки и заметки"
+                  aria-label="Свернуть папки и заметки"
+                >
+                  <PanelLeftClose size={16} />
+                </button>
               </div>
 
               <div className="folder-chips">
@@ -1635,8 +1664,7 @@ export default function NotesPage() {
                   document.body,
                 )}
               </DndContext>
-            </div>
-          )}
+          </div>
 
           {current ? (
             <Editor
@@ -1644,7 +1672,7 @@ export default function NotesPage() {
               note={current}
               folders={folders}
               listHidden={listHidden}
-              onToggleList={() => setListHidden((h) => !h)}
+              onToggleList={toggleList}
               onCreateFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
               onSelectNote={(noteId) => {
                 setSel(noteId)

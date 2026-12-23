@@ -31,6 +31,9 @@ export function restoreRaw(text: string): string {
   return text.replace(PUA_RE, (c) => '\\' + String.fromCharCode(c.charCodeAt(0) - PUA_BASE))
 }
 
+// Список имён совпадает с TEXT_COLORS в textColors.ts
+const COLOR_OPEN_RE = /\{(?=(?:gray|red|orange|yellow|green|cyan|blue|purple)\|)/g
+
 export function escapeInlineText(text: string): string {
   return text
     .split(RAW_TOKEN_RE)
@@ -43,7 +46,7 @@ export function escapeInlineText(text: string): string {
         if (c === '~') return prev === '~' || next === '~' || !prev || !next ? '\\~' : c
         if (c === '_') return WORD_RE.test(prev) && WORD_RE.test(next) ? c : '\\_'
         return '\\' + c
-      })
+      }).replace(COLOR_OPEN_RE, '\\{')
     })
     .join('')
 }

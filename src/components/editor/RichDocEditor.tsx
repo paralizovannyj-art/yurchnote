@@ -10,7 +10,7 @@ import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
   Bold, CheckSquare, ChevronRightSquare, Code, Film, Heading1, Heading2, Heading3,
   ImagePlus, Italic, LayoutGrid, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
-  Quote, Strikethrough, Table2, Type, Volume2,
+  Quote, Strikethrough, Table2, TableOfContents, Type, Volume2,
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
@@ -24,17 +24,15 @@ import {
   cleanMediaTitle, extractMediaFiles, resolveMediaFile,
 } from '../../lib/media'
 import {
-  DocAudio, DocCallout, DocImage, DocTable, DocToggle, DocVideo, NoteRefNode, TaskRefNode,
+  DocAudio, DocCallout, DocImage, DocTable, DocToc, DocToggle, DocVideo, NoteRefNode, TaskRefNode, TextColor,
+  extractHeadings,
 } from './extensions'
+import { TextColorButton } from './TextColorButton'
+import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
 import type { Priority } from '../../data/types'
 
-export interface DocHeading {
-  id: string
-  level: number
-  text: string
-  pos: number
-}
+export type { DocHeading }
 
 export interface RichEditorHandle {
   focus(): void
@@ -135,17 +133,6 @@ function replaceChangedPart(editor: Editor, md: string) {
   editor.view.dispatch(
     state.tr.replace(start, a, next.slice(start, b)).setMeta('addToHistory', false).setMeta('preventUpdate', true),
   )
-}
-
-function extractHeadings(editor: Editor): DocHeading[] {
-  const out: DocHeading[] = []
-  editor.state.doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
-      const text = node.textContent.trim()
-      if (text) out.push({ id: `h-${pos}`, level: Number(node.attrs.level ?? 1), text, pos })
-    }
-  })
-  return out
 }
 
 export function RichDocEditor({
@@ -322,6 +309,13 @@ export function RichDocEditor({
     }).run()
   }, [])
 
+  const insertToc = useCallback((ed: Editor) => {
+    leaveSelectedBlock(ed)
+    ed.chain().focus().insertContent({ type: 'docToc' }).run()
+    // Иначе блок остаётся выделенным и следующий символ его заменит
+    leaveSelectedBlock(ed)
+  }, [])
+
   const slashCommands = useMemo<SlashCommand[]>(() => [
     { id: 'p', label: 'Текст', hint: 'Обычный абзац', keywords: 'текст абзац text p', icon: <Type size={14} />, run: (ed) => ed.chain().focus().setParagraph().run() },
     { id: 'h1', label: 'Заголовок 1', hint: 'Крупный раздел', keywords: 'заголовок h1 1 title', icon: <Heading1 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run() },
@@ -329,6 +323,7 @@ export function RichDocEditor({
     { id: 'h3', label: 'Заголовок 3', hint: 'Мелкий заголовок', keywords: 'заголовок h3 3', icon: <Heading3 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run() },
     { id: 'table', label: 'Таблица баланса', hint: 'Стеклянная таблица с + строка / + столбец', keywords: 'таблица баланс статы урон хп table grid', icon: <Table2 size={14} />, run: insertTable },
     { id: 'toggle', label: 'Спойлер (Toggle)', hint: 'Сворачиваемый блок для деталей и лора', keywords: 'спойлер скрыть свернуть toggle spoiler details', icon: <ChevronRightSquare size={14} />, run: insertToggle },
+    { id: 'toc', label: 'Оглавление', hint: 'Список заголовков со ссылками', keywords: 'оглавление содержание toc contents', icon: <TableOfContents size={14} />, run: insertToc },
     { id: 'callout-idea', label: 'Врезка: Идея', hint: 'Стеклянная плашка 💡 Идея', keywords: 'врезка идея callout idea', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>💡</span>, run: (ed) => insertCallout(ed, 'idea') },
     { id: 'callout-warn', label: 'Врезка: Важно', hint: 'Стеклянная плашка ⚠️ Важно', keywords: 'врезка важно предупреждение callout warn', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>⚠️</span>, run: (ed) => insertCallout(ed, 'warn') },
     { id: 'callout-game', label: 'Врезка: Геймплей', hint: 'Стеклянная плашка 🎮 Геймплей', keywords: 'врезка геймплей механика callout game', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>🎮</span>, run: (ed) => insertCallout(ed, 'game') },
@@ -362,7 +357,7 @@ export function RichDocEditor({
         if (doc.content) ed.chain().focus().insertContent(doc.content).run()
       },
     })),
-  ], [insertCallout, insertTable, insertToggle, triggerMediaPicker, variant])
+  ], [insertCallout, insertTable, insertToc, insertToggle, triggerMediaPicker, variant])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -434,8 +429,10 @@ export function RichDocEditor({
       DocTable,
       DocCallout,
       DocToggle,
+      DocToc,
       NoteRefNode,
       TaskRefNode,
+      TextColor,
     ],
     content: markdownToDoc(value),
     editable,
@@ -640,8 +637,8 @@ export function RichDocEditor({
           focus: () => editor.commands.focus(),
           scrollToPos: (pos: number) => {
             try {
-              const dom = editor.view.nodeDOM(pos) as HTMLElement | null
-              dom?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              const dom = editor.view.nodeDOM(pos)
+              if (dom instanceof HTMLElement) scrollToHeading(dom)
             } catch { /* ignore */ }
           },
           clear: () => {
@@ -737,6 +734,7 @@ export function RichDocEditor({
           <button type="button" className={'rt-btn' + (editor.isActive('code') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleCode().run() }} title="Код">
             <Code size={14} />
           </button>
+          <TextColorButton editor={editor} />
           <span className="rt-sep" />
           <button type="button" className={'rt-btn' + (editor.isActive('taskList') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleTaskList().run() }} title="Чек-лист">
             <CheckSquare size={14} />
@@ -762,6 +760,9 @@ export function RichDocEditor({
           </button>
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertCallout(editor, 'idea') }} title="Цветная врезка (/врезка)">
             <Lightbulb size={14} />
+          </button>
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToc(editor) }} title="Оглавление (/оглавление)">
+            <TableOfContents size={14} />
           </button>
           <span className="rt-sep" />
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(IMAGE_ACCEPT) }} title="Вставить фото / GIF (также Ctrl+V)">

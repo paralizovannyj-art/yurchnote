@@ -3,6 +3,7 @@ import { mediaKindFromSrc } from '../../lib/media'
 import {
   escapeInlineText, escapeLineStarts, nextFence, protectEscapes, restoreEscapes, restoreRaw,
 } from '../../lib/markdownText'
+import { COLOR_NAMES_RE, isTextColor } from '../../lib/textColors'
 
 export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
 
@@ -92,6 +93,9 @@ function makeMediaNode(rawAlt: string, src: string): JSONContent {
   }
 }
 
+const BASE_TOKEN_RE = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\))/u
+const INLINE_TOKEN_RE = new RegExp(`${BASE_TOKEN_RE.source}|\\{(${COLOR_NAMES_RE})\\|([^\\n]+?)\\}`, 'gu')
+
 type MarkSpec = { type: string; attrs?: Record<string, unknown> }
 
 function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONContent[] {
@@ -106,7 +110,7 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
     else out.push({ type: 'text', text: plain })
   }
 
-  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\))/gu
+  const tokenRe = new RegExp(INLINE_TOKEN_RE)
   let match: RegExpExecArray | null
   while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > i) pushText(text.slice(i, match.index))
@@ -135,6 +139,8 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
       out.push(...parseInlineSegment(match[8], [...activeMarks, { type: 'italic' }]))
     } else if (match[9] !== undefined && match[10] !== undefined) {
       out.push(...parseInlineSegment(match[9], [...activeMarks, { type: 'link', attrs: { href: restoreRaw(match[10]) } }]))
+    } else if (match[11] !== undefined) {
+      out.push(...parseInlineSegment(match[12], [...activeMarks.filter((m) => m.type !== 'textColor'), { type: 'textColor', attrs: { color: match[11] } }]))
     }
     i = match.index + match[0].length
   }
@@ -178,6 +184,7 @@ function pushParagraphWithImages(blocks: JSONContent[], rawText: string) {
 }
 
 const LIST_LINE_RE = /^(\s*)([-*+]|\d+[.)])(?:(\s+)(.*))?$/
+const TOC_RE = /^\s*\[\[toc\]\]\s*$/i
 const HR_RE = /^\s*(?:---|\*\*\*|___)\s*$/
 
 type ListKind = 'task' | 'bullet' | 'ordered'
@@ -209,6 +216,7 @@ function startsBlock(lines: string[], i: number): boolean {
   return (
     /^\s*```/.test(line) ||
     /^\s*:::/.test(line) ||
+    TOC_RE.test(line) ||
     HR_RE.test(line) ||
     /^#{1,3}\s+/.test(line) ||
     /^\s*>\s?/.test(line) ||
@@ -359,6 +367,13 @@ export function markdownToDoc(md: string): JSONContent {
       continue
     }
 
+    // Оглавление
+    if (TOC_RE.test(line)) {
+      blocks.push({ type: 'docToc' })
+      i++
+      continue
+    }
+
     // Horizontal rule
     if (/^\s*(?:---|\*\*\*|___)\s*$/.test(line)) {
       blocks.push({ type: 'horizontalRule' })
@@ -452,6 +467,8 @@ function serializeInline(nodes?: JSONContent[]): string {
       if (node.type === 'hardBreak') return '\n'
       if (node.type === 'taskRef') {
         const title = String(node.attrs?.title ?? '').trim()
+        // Пробел отличает задачу «toc» от маркера оглавления
+        if (title.toLowerCase() === 'toc') return `[[${title} ]]`
         return title ? `[[${title}]]` : ''
       }
       if (node.type === 'noteRef') {
@@ -473,11 +490,18 @@ function serializeInline(nodes?: JSONContent[]): string {
         if (!core) return text
         const link = marks.find((m) => m.type === 'link' && m.attrs?.href)
         let out = escapeInlineText(core)
+        const color = marks.find((m) => m.type === 'textColor')?.attrs?.color
+        const colored = isTextColor(color)
         if (link) out = out.replace(/\]/g, '\\]')
+        if (colored) out = out.replace(/\}/g, '\\}')
         if (has('italic')) out = `*${out}*`
         if (has('bold')) out = `**${out}**`
         if (has('strike')) out = `~~${out}~~`
-        if (link) out = `[${out}](${encodeUrl(String(link.attrs!.href))})`
+        if (link) {
+          const href = encodeUrl(String(link.attrs!.href))
+          out = `[${out}](${colored ? href.replace(/\}/g, '%7D') : href})`
+        }
+        if (colored) out = `{${color}|${out}}`
         return lead + out + tail
       }
       return ''
@@ -569,6 +593,8 @@ function serializeBlock(node: JSONContent): string {
       const fence = '`'.repeat(longest + 1)
       return `${fence}${lang}\n${code}\n${fence}`
     }
+    case 'docToc':
+      return '[[toc]]'
     case 'horizontalRule':
       return '---'
     default:

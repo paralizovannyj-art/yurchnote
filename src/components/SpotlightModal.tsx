@@ -12,6 +12,7 @@ import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } 
 import { uid } from '../lib/positions'
 import { useTheme } from '../lib/theme'
 import { unescapeMarkdown } from '../lib/markdownText'
+import { stripNoteSyntax } from '../lib/textColors'
 
 export const OPEN_SPOTLIGHT_EVENT = 'yurchnote-open-spotlight'
 
@@ -24,7 +25,7 @@ export function toggleSpotlight() {
 }
 
 function stripMarkdown(md: string): string {
-  return unescapeMarkdown(md
+  return unescapeMarkdown(stripNoteSyntax(md)
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
     .replace(/\[\[note:[^|\]]+\|([^\]]+)\]\]/gi, '$1')
     .replace(/\[\[note:([^\]]+)\]\]/gi, '$1')
