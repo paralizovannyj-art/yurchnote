@@ -20,7 +20,10 @@ export function extractHeadings(editor: Editor): DocHeading[] {
   const out: DocHeading[] = []
   editor.state.doc.descendants((node, pos) => {
     if (node.type.name === 'heading') {
-      const text = node.textContent.trim()
+      // Ссылки на задачи и заметки — отдельные узлы, в textContent их нет
+      const text = node
+        .textBetween(0, node.content.size, '', (leaf) => (leaf.type.name === 'hardBreak' ? ' ' : String(leaf.attrs.title || (leaf.type.name === 'noteRef' ? 'Заметка' : ''))))
+        .trim()
       if (text) out.push({ id: `h-${pos}`, level: Number(node.attrs.level ?? 1), text, pos })
     }
   })

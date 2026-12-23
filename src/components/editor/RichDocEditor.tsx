@@ -4,7 +4,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
-import { NodeSelection } from '@tiptap/pm/state'
+import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
@@ -138,6 +138,25 @@ function leaveSelectedBlock(editor: Editor) {
   editor.chain().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run()
 }
 
+/**
+ * Ячейки таблицы и название спойлера — отдельные поля ввода, курсор редактора при этом остаётся на старом месте.
+ * Переводит его к блоку с этим полем, чтобы кнопки панели не изменили чужую строку.
+ */
+function followInputFocus(editor: Editor) {
+  const { view, state } = editor
+  const field = document.activeElement
+  if (!(field instanceof HTMLInputElement) || !view.dom.contains(field)) return
+  const block = field.closest('.react-renderer')
+  let at = -1
+  state.doc.descendants((_node, pos) => {
+    if (at < 0 && view.nodeDOM(pos) === block) at = pos
+    return at < 0
+  })
+  if (at < 0) return
+  const atom = state.doc.nodeAt(at)?.isAtom
+  view.dispatch(state.tr.setSelection(atom ? NodeSelection.create(state.doc, at) : TextSelection.near(state.doc.resolve(at + 1))))
+}
+
 /** Меняет в документе только отличающийся участок: курсор и история отмены сохраняются. */
 function replaceChangedPart(editor: Editor, md: string) {
   const { state } = editor
@@ -184,11 +203,16 @@ function appendSection(editor: Editor) {
   const end = doc.content.size
   const level = nextSectionLevel(editor, end)
   const last = doc.lastChild
+  let pos = end
   if (last?.type.name === 'paragraph' && last.content.size === 0) {
-    editor.chain().setTextSelection(end - 1).setHeading({ level }).focus().scrollIntoView().run()
+    pos = end - last.nodeSize
+    editor.chain().setTextSelection(end - 1).setHeading({ level }).focus(null, { scrollIntoView: false }).run()
   } else {
-    editor.chain().insertContentAt(end, { type: 'heading', attrs: { level } }).setTextSelection(end + 1).focus().scrollIntoView().run()
+    editor.chain().insertContentAt(end, { type: 'heading', attrs: { level } }).setTextSelection(end + 1).focus(null, { scrollIntoView: false }).run()
   }
+  // Прокрутка редактора не знает о нижнем меню на телефоне и оставляла строку под ним
+  const dom = editor.view.nodeDOM(pos)
+  if (dom instanceof HTMLElement) scrollToHeading(dom)
 }
 
 export function RichDocEditor({
@@ -813,7 +837,7 @@ export function RichDocEditor({
       }}
     >
       {showToolbar && (
-        <div className="rich-toolbar">
+        <div className="rich-toolbar" onMouseDownCapture={() => followInputFocus(editor)}>
           {variant === 'document' && (
             <>
               <button type="button" className="rt-btn rt-section" onMouseDown={(e) => { e.preventDefault(); addSection(editor) }} title="Сделать строку разделом оглавления (повторно — убрать)">
