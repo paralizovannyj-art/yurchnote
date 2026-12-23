@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
   Check, ChevronLeft, History, Image as ImageIcon, Link2, ListTree, Maximize2, MessageSquare, Minimize2, MoreHorizontal, MoveVertical,
@@ -26,6 +26,9 @@ import { NoteHistory } from './NoteHistory'
 import { NoteToc, useNarrowToc } from './NoteToc'
 import { NoteViewers } from './NoteViewers'
 import type { Note, NoteFolder, NoteVersion } from '../../data/types'
+
+/** Название в том виде, в каком оно хранится */
+const cleanTitle = (title: string) => title.trim() || 'Без названия'
 
 export function NoteEditor({
   note,
@@ -133,7 +136,13 @@ export function NoteEditor({
     meId: me?.id ?? null,
   }
 
-  useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
+  // Пока в поле печатают, его не трогаем. Если курсор просто стоит, чужое название надо принять, иначе своё старое его затрёт
+  const seenTitleRef = useRef(note.title)
+  useEffect(() => {
+    const untouched = latestRef.current.title === seenTitleRef.current
+    seenTitleRef.current = note.title
+    if (untouched || document.activeElement !== titleRef.current) setTitle(note.title)
+  }, [note.title])
   const markContentSaved = useSyncedText({
     stored, local: content, setLocal: setContent, busy: uploading, editorApiRef,
   })
@@ -183,7 +192,7 @@ export function NoteEditor({
   }, [coverPicker])
 
   const dirty =
-    title !== note.title ||
+    cleanTitle(title) !== note.title ||
     content !== stored ||
     icon !== note.icon ||
     (coverUrl ?? null) !== (note.cover_url ?? null) ||
@@ -192,10 +201,10 @@ export function NoteEditor({
   const flush = () => {
     if (deletedRef.current || !useStore.getState().notes.some((n) => n.id === note.id)) return
     const cur = latestRef.current
-    const cleanTitle = cur.title.trim() || 'Без названия'
+    const nextTitle = cleanTitle(cur.title)
     const cleanIcon = cur.icon || '📄'
     if (
-      cleanTitle !== cur.noteTitle ||
+      nextTitle !== cur.noteTitle ||
       cur.content !== cur.noteContent ||
       cleanIcon !== cur.noteIcon ||
       cur.coverUrl !== cur.noteCoverUrl ||
@@ -203,7 +212,7 @@ export function NoteEditor({
     ) {
       markContentSaved(cur.content)
       patch('notes', note.id, {
-        title: cleanTitle,
+        title: nextTitle,
         content: cur.content,
         icon: cleanIcon,
         cover_url: cur.coverUrl,
@@ -292,6 +301,7 @@ export function NoteEditor({
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
       patch('notes', note.id, {
         cover_y: lastVal,
         updated_at: new Date().toISOString(),
@@ -300,6 +310,7 @@ export function NoteEditor({
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   const restoreVersion = async (v: NoteVersion) => {
@@ -308,7 +319,7 @@ export function NoteEditor({
       const current = latestRef.current.content
       if (current.trim()) {
         await api.addNoteVersion({
-          note_id: note.id, title: latestRef.current.title, content: current,
+          note_id: note.id, title: cleanTitle(latestRef.current.title), content: current,
           author_id: me?.id ?? null, created_at: new Date().toISOString(),
         })
       }
@@ -370,13 +381,19 @@ export function NoteEditor({
 
   // Пришли по уведомлению: /notes/<id>?comment=<обсуждение>
   const location = useLocation()
+  const navigate = useNavigate()
   const linkedRef = useRef<string | null>(null)
   useEffect(() => {
-    const id = new URLSearchParams(location.search).get('comment')
+    const params = new URLSearchParams(location.search)
+    const id = params.get('comment')
     if (!id) return
     linkedRef.current = id
     setCommentsOpen(true)
     setActiveComment(id)
+    // Адрес своё отработал: иначе любая смена параметров, например открытие задачи, снова раскроет панель
+    params.delete('comment')
+    navigate({ pathname: location.pathname, search: params.toString() }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.key, location.search])
   useEffect(() => {
     const id = linkedRef.current
@@ -708,6 +725,7 @@ export function NoteEditor({
                     placeholder="Без названия"
                     value={title}
                     onChange={(e) => setTitle(e.target.value.replace(/\s*\n\s*/g, ' '))}
+                    onBlur={() => setTitle(cleanTitle(title))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault()

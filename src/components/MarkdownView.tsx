@@ -42,6 +42,7 @@ function safeUrlTransform(url: string): string {
     trimmed.startsWith('https://') ||
     trimmed.startsWith('http://') ||
     trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('tel:') ||
     trimmed.startsWith('#') ||
     trimmed.startsWith('/') ||
     SAFE_DATA_MEDIA_RE.test(trimmed)
@@ -329,18 +330,33 @@ const RootMarkdown = createContext<string | null>(null)
 
 type DocJson = ReturnType<typeof markdownToDoc>
 
-function collectHeadings(node: DocJson, out: DocHeading[] = []): DocHeading[] {
+/** own — текст без ссылок на заметки и задачи: на странице у них своё название и значок */
+type TocHeading = DocHeading & { own: string }
+
+function collectHeadings(node: DocJson, out: TocHeading[] = []): TocHeading[] {
   if (node.type === 'heading') {
     const text = plainText(node).trim()
-    if (text) out.push({ id: `h-${out.length}`, level: Number(node.attrs?.level ?? 1), text, pos: out.length })
+    if (text) out.push({ id: `h-${out.length}`, level: Number(node.attrs?.level ?? 1), text, pos: out.length, own: squash(plainText(node, false)) })
   } else {
     node.content?.forEach((c) => collectHeadings(c, out))
   }
   return out
 }
 
-function plainText(node: DocJson): string {
-  return node.text ?? (node.content ?? []).map(plainText).join('')
+function plainText(node: DocJson, refs = true): string {
+  if (node.type === 'noteRef' || node.type === 'taskRef') {
+    return refs ? String(node.attrs?.title || (node.type === 'noteRef' ? 'Заметка' : '')) : ''
+  }
+  if (node.type === 'hardBreak') return ' '
+  return node.text ?? (node.content ?? []).map((c) => plainText(c, refs)).join('')
+}
+
+const squash = (text: string) => text.replace(/\s+/g, '')
+
+function ownText(el: HTMLElement): string {
+  const copy = el.cloneNode(true) as HTMLElement
+  copy.querySelectorAll('.note-ref, .task-ref').forEach((x) => x.remove())
+  return squash(copy.textContent ?? '')
 }
 
 function TocView() {
@@ -349,10 +365,10 @@ function TocView() {
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const pick = (index: number) => {
     // Не все заголовки могут быть отрисованы, поэтому сверяем по тексту, а не по общему номеру
-    const { level, text } = headings[index]
-    const nth = headings.slice(0, index).filter((h) => h.level === level && h.text === text).length
+    const { level, own } = headings[index]
+    const nth = headings.slice(0, index).filter((h) => h.level === level && h.own === own).length
     const same = Array.from(root?.closest('.md')?.querySelectorAll<HTMLElement>(`h${level}`) ?? [])
-      .filter((h) => h.textContent?.trim() === text)
+      .filter((h) => ownText(h) === own)
     const el = same[nth] ?? same[same.length - 1]
     if (el) scrollToHeading(el)
   }

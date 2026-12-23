@@ -11,6 +11,7 @@ import { newSync, UNKNOWN_VERSION } from './sync/textSync'
 export type { Toast, ToastOptions, Trash } from './sync/state'
 
 let tid = 0
+let starting: Promise<void> | null = null
 
 export const useStore = create<State>((set, get) => {
   const engine = createEngine(set, get)
@@ -65,15 +66,21 @@ export const useStore = create<State>((set, get) => {
     completedTasks: {},
     completedCols: {},
     visitNote,
-    async init() {
-      set({ loading: true, loadError: null })
-      try {
-        const me = await api.getSession()
-        if (me) await start(me)
-        else set({ loading: false })
-      } catch (err) {
-        set({ loading: false, loadError: (err as Error).message || 'Неизвестная ошибка' })
-      }
+    init() {
+      // Второй запуск поверх первого сбил бы разбор очереди неотправленного
+      starting ??= (async () => {
+        set({ loading: true, loadError: null })
+        try {
+          const me = await api.getSession()
+          if (me) await start(me)
+          else set({ loading: false })
+        } catch (err) {
+          set({ loading: false, loadError: (err as Error).message || 'Неизвестная ошибка' })
+        } finally {
+          starting = null
+        }
+      })()
+      return starting
     },
     async signIn(email, password) {
       const me = await api.signIn(email, password)

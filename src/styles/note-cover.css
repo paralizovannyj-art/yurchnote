@@ -12,6 +12,7 @@
 }
 .gdd-cover-banner.repositioning {
   cursor: ns-resize;
+  touch-action: none;
 }
 .gdd-cover-bg,
 .gdd-cover-img {

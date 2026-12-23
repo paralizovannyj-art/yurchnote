@@ -6,7 +6,7 @@ import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
-import { Placeholder, TrailingNode } from '@tiptap/extensions'
+import { Placeholder } from '@tiptap/extensions'
 import {
   CheckSquare, Code, Heading1, Heading2, Heading3,
   ImagePlus, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
@@ -374,7 +374,7 @@ export function RichDocEditor({
       .filter((x): x is { file: File; resolved: NonNullable<ReturnType<typeof resolveMediaFile>> } => x.resolved !== null)
     if (supported.length === 0) return
 
-    for (const { file, resolved } of supported) {
+    const items = supported.map(({ file, resolved }) => {
       const uploadId = crypto.randomUUID()
       const blobUrl = URL.createObjectURL(file)
       const alt = cleanMediaTitle(file, resolved.kind)
@@ -385,16 +385,21 @@ export function RichDocEditor({
           ? { type: 'docAudio', attrs: { src: blobUrl, alt, uploading: true, uploadId } }
           : { type: nodeType, attrs: { src: blobUrl, alt, width: null, uploading: true, uploadId } }
 
-      if (insertPos !== undefined) {
-        ed.chain().focus().insertContentAt(insertPos, nodeSpec).run()
-      } else {
-        leaveSelectedBlock(ed)
-        ed.chain().focus().insertContent(nodeSpec).run()
-      }
+      return { file, uploadId, blobUrl, nodeSpec }
+    })
 
-      uploadingCountRef.current += 1
-      onUploadingRef.current?.(true)
+    // Все сразу: порядок сохраняется, а место вставки не успевает устареть за время загрузки
+    const specs = items.map((x) => x.nodeSpec)
+    if (insertPos !== undefined) {
+      ed.chain().focus().insertContentAt(insertPos, specs).run()
+    } else {
+      leaveSelectedBlock(ed)
+      ed.chain().focus().insertContent(specs).run()
+    }
+    uploadingCountRef.current += items.length
+    onUploadingRef.current?.(true)
 
+    for (const { file, uploadId, blobUrl } of items) {
       try {
         const remoteUrl = await api.uploadMedia(file)
         if (!ed.isDestroyed) {
@@ -617,7 +622,6 @@ export function RichDocEditor({
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: ({ node }) => (node.type.name === 'heading' ? 'Название раздела' : placeholder) }),
-      TrailingNode,
       DocImage,
       DocVideo,
       DocAudio,

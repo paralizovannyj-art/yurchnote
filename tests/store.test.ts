@@ -210,6 +210,16 @@ test('неотправленное переживает закрытие вкл�
   expect(localStorage.length).toBe(0)
 })
 
+test('одновременные запуски загружают данные один раз', async () => {
+  const { api } = await import('../src/data')
+  const load = vi.spyOn(api, 'loadAll')
+  void s().init()
+  void s().init()
+  await wait(1000)
+  expect(load).toHaveBeenCalledTimes(1)
+  expect(s().ready).toBe(true)
+})
+
 test('выход из аккаунта не стирает неотправленное', async () => {
   server.mode = 'offline'
   s().add('comments', comment('k5', 't0'))

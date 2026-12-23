@@ -78,7 +78,6 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 .card.overlay { box-shadow: var(--shadow); cursor: grabbing; border-color: var(--accent); }
 .card-title { font-weight: 500; word-break: break-word; }
 .card-meta { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
-.card-meta .overdue { color: var(--danger); }
 .meta-item { display: inline-flex; align-items: center; gap: 4px; }
 .card-labels { display: flex; gap: 4px; flex-wrap: wrap; }
 .add-task { display: flex; align-items: center; gap: 6px; padding: 8px 14px 12px; color: var(--muted); }
@@ -129,7 +128,6 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 .note-item.active { background: var(--accent-soft); color: var(--text); }
 .note-item .nt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.icon-input { flex: none; width: 44px; font-size: 26px; text-align: center; background: transparent; border: 0; padding: 0; }
 
 /* Settings */
 .settings { max-width: 640px; display: flex; flex-direction: column; gap: 28px; }

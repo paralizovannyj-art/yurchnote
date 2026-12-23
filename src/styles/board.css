@@ -251,13 +251,6 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--stage-color, var(--accent)) 28%, transparent);
 }
 
-.stage-dates {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .stage-actions {
   margin-left: auto;
   display: flex;
@@ -380,7 +373,7 @@
   white-space: nowrap;
   max-width: 112px;
 }
-.cp-date, .cp-count { color: var(--muted); font-size: 10px; }
+.cp-count { color: var(--muted); font-size: 10px; }
 .cp-del {
   display: none;
   color: var(--muted);
@@ -412,7 +405,6 @@
   align-items: center;
 }
 .cp-form .input.sm { padding: 4px 8px; font-size: 12px; flex: 1 1 110px; min-width: 90px; }
-.cp-form .cp-date-in { flex: 0 1 118px; }
 
 /* Панель фильтров доски */
 .board-controls {

@@ -696,6 +696,7 @@ body:has(.note-comments.sheet) .sidebar { visibility: hidden; }
   background: rgba(255, 255, 255, 0.78);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   cursor: ew-resize;
+  touch-action: none;
   opacity: 0;
   pointer-events: none;
   transition: opacity 140ms ease;
