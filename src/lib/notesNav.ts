@@ -1,17 +1,17 @@
-export const OPEN_NOTE_EVENT = 'yurchnote-open-note'
+export const notePath = (noteId: string) => '/notes/' + encodeURIComponent(noteId)
 
-let pendingNoteId: string | null = null
+/** Полный адрес заметки, который можно отправить коллеге */
+export const noteUrl = (noteId: string) =>
+  new URL(import.meta.env.BASE_URL.replace(/\/$/, '') + notePath(noteId), window.location.origin).href
 
-export function requestOpenNote(noteId: string) {
-  pendingNoteId = noteId
-  window.dispatchEvent(new CustomEvent(OPEN_NOTE_EVENT, { detail: { noteId } }))
+export interface NoteNavState {
+  /** Перешли по ссылке или из общего поиска: сбросить поиск в списке и раскрыть папку заметки */
+  reveal?: boolean
+  /** Открыли из списка: «Назад» на телефоне вернёт к нему */
+  fromList?: boolean
 }
 
-export function consumePendingNoteId(): string | null {
-  const id = pendingNoteId
-  pendingNoteId = null
-  return id
-}
+export const REVEAL: { state: NoteNavState } = { state: { reveal: true } }
 
 export interface NoteCoverPreset {
   id: string

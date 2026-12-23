@@ -85,60 +85,35 @@
 .doc-toc-del:hover { background: rgba(255, 69, 58, 0.16); color: var(--danger); }
 
 /* ===== Сворачивание списка заметок ===== */
-.notes { position: relative; }
+.notes-body { padding: 0; }
+.notes { position: relative; overflow: hidden; border-radius: var(--r3); }
 .notes-list-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
   margin-bottom: 8px;
 }
+.notes-list-head .search { margin-right: 4px; }
 .notes-list-head .search { flex: 1; min-width: 0; }
 .notes-list-head .icon-btn { flex: none; }
 .notes-list-wrap {
   transition: margin-left 240ms ease, opacity 180ms ease, visibility 0s;
 }
 .notes-list-wrap.is-hidden {
-  /* ширина блока 284px + отступ 20px */
-  margin-left: -304px;
+  margin-left: -284px;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   transition: margin-left 240ms ease, opacity 180ms ease, visibility 0s 240ms;
 }
-.notes-list-tab {
-  position: absolute;
-  left: -25px;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 5;
-  width: 22px;
-  height: 64px;
-  display: grid;
-  place-items: center;
-  border-radius: 9px;
-  color: var(--muted);
-  background: var(--glass-strong);
-  border: 1px solid var(--stroke);
-  transition: background 120ms ease, color 120ms ease;
-}
-.notes-list-tab:hover { color: var(--accent); background: var(--accent-soft); }
-.notes-list-tab span { display: none; }
 @media (max-width: 768px) {
-  .notes-list-wrap { width: 100%; transition: none; }
+  .main:has(.notes) { padding-bottom: 0; }
+  .notes-body { padding: 0; }
+  .notes { min-height: 100dvh; padding-bottom: 90px; border: 0; border-radius: 0; }
+  .notes-list-wrap { width: 100%; border-right: 0; transition: none; }
   .notes-list-wrap.is-hidden { display: none; }
-  .notes-list-tab {
-    position: static;
-    transform: none;
-    width: 100%;
-    height: 36px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    font-size: 13px;
-  }
-  .notes-list-tab span { display: inline; }
+  .note-item, .folder-head { min-height: 42px; font-size: 14.5px; }
+  .gdd-canvas { padding: 8px 16px 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .notes-list-wrap,

@@ -3,11 +3,13 @@ import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
-  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, FolderPlus, GripVertical,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, FolderPlus, GripVertical, Link2,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2,
 } from 'lucide-react'
 import { usePick } from '../../store'
 import { useEsc } from '../../components/ui'
+import { copyNoteLink } from '../../lib/copyNoteLink'
+import { noteUrl } from '../../lib/notesNav'
 import type { Note, NoteFolder } from '../../data/types'
 
 export type SidebarCtx =
@@ -18,19 +20,13 @@ export function SortableNoteItem({
   note,
   active,
   showPin,
-  canMoveUp,
-  canMoveDown,
   onSelect,
-  onMove,
   onContext,
 }: {
   note: Note
   active: boolean
   showPin?: boolean
-  canMoveUp?: boolean
-  canMoveDown?: boolean
   onSelect: () => void
-  onMove?: (dir: -1 | 1) => void
   onContext: (x: number, y: number) => void
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: 'note:' + note.id })
@@ -53,30 +49,6 @@ export function SortableNoteItem({
       <span>{note.icon}</span>
       <span className="nt">{note.title}</span>
       {showPin && <Pin size={12} className="note-pin-ic" />}
-      {(canMoveUp || canMoveDown) && onMove && (
-        <div className="note-move-btns" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            className="icon-btn sm"
-            disabled={!canMoveUp}
-            onClick={() => onMove(-1)}
-            title="Переместить выше"
-            aria-label="Переместить заметку выше"
-          >
-            <ArrowUp size={12} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn sm"
-            disabled={!canMoveDown}
-            onClick={() => onMove(1)}
-            title="Переместить ниже"
-            aria-label="Переместить заметку ниже"
-          >
-            <ArrowDown size={12} />
-          </button>
-        </div>
-      )}
     </div>
   )
 }
@@ -87,11 +59,9 @@ export function SortableFolderGroup({
   isCollapsed,
   currentId,
   isDraggingNote,
-  canReorderNotes,
   onToggle,
   onCreateNote,
   onSelectNote,
-  onMoveNote,
   onFolderMenu,
   onNoteMenu,
   onEditFolder,
@@ -101,11 +71,9 @@ export function SortableFolderGroup({
   isCollapsed: boolean
   currentId?: string
   isDraggingNote: boolean
-  canReorderNotes: boolean
   onToggle: () => void
   onCreateNote: () => void
   onSelectNote: (id: string) => void
-  onMoveNote: (noteId: string, dir: -1 | 1) => void
   onFolderMenu: (x: number, y: number) => void
   onNoteMenu: (noteId: string, x: number, y: number) => void
   onEditFolder: () => void
@@ -142,9 +110,8 @@ export function SortableFolderGroup({
           </button>
           {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
           <span className="folder-icon">{folder.icon}</span>
-          <span className="dot" style={{ background: folder.color, width: 6, height: 6 }} />
           <span className="folder-name">{folder.name}</span>
-          <span className="folder-cnt">{items.length}</span>
+          {items.length > 0 && <span className="folder-cnt">{items.length}</span>}
           <div className="folder-actions" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
@@ -168,27 +135,18 @@ export function SortableFolderGroup({
           </div>
         </div>
 
-        {!isCollapsed && (
-          items.length > 0 ? (
-            <SortableContext items={items.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
-              {items.map((n, idx) => (
-                <SortableNoteItem
-                  key={n.id}
-                  note={n}
-                  active={currentId === n.id}
-                  canMoveUp={canReorderNotes && idx > 0}
-                  canMoveDown={canReorderNotes && idx < items.length - 1}
-                  onSelect={() => onSelectNote(n.id)}
-                  onMove={(dir) => onMoveNote(n.id, dir)}
-                  onContext={(x, y) => onNoteMenu(n.id, x, y)}
-                />
-              ))}
-            </SortableContext>
-          ) : (
-            <button type="button" className="folder-empty" onClick={onCreateNote}>
-              <Plus size={12} />Пусто — создать заметку
-            </button>
-          )
+        {!isCollapsed && items.length > 0 && (
+          <SortableContext items={items.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
+            {items.map((n) => (
+              <SortableNoteItem
+                key={n.id}
+                note={n}
+                active={currentId === n.id}
+                onSelect={() => onSelectNote(n.id)}
+                onContext={(x, y) => onNoteMenu(n.id, x, y)}
+              />
+            ))}
+          </SortableContext>
         )}
       </div>
     </div>
@@ -332,6 +290,9 @@ export function SidebarContextMenu({
       </button>
       <button type="button" className="ctx-item" role="menuitem" onClick={() => { onDuplicateNote(note); onClose() }}>
         <Copy size={14} /><span>Дублировать заметку</span>
+      </button>
+      <button type="button" className="ctx-item" role="menuitem" onClick={() => { void copyNoteLink(noteUrl(note.id)); onClose() }}>
+        <Link2 size={14} /><span>Скопировать ссылку</span>
       </button>
       <div className="ctx-sep" />
       <div className="ctx-section">

@@ -6,7 +6,8 @@ import { Check, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react'
 import { usePick } from '../../store'
 import { prio, useOpenTask } from '../ui'
 import { createTask } from '../../lib/tasks'
-import { requestOpenNote } from '../../lib/notesNav'
+import { findTask } from '../../lib/taskRef'
+import { REVEAL, notePath } from '../../lib/notesNav'
 import { uid } from '../../lib/positions'
 import { openLightbox } from '../ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from '../MediaPlayers'
@@ -740,7 +741,6 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
   const noteId = String(node.attrs.noteId ?? '').trim()
   const title = String(node.attrs.title ?? '').trim()
   const { notes, note_folders, add, me } = usePick('notes', 'note_folders', 'add', 'me')
-  const { close } = useOpenTask()
   const navigate = useNavigate()
 
   const found =
@@ -759,9 +759,7 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
           onClick={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            requestOpenNote(found.id)
-            close()
-            navigate('/notes')
+            navigate(notePath(found.id), REVEAL)
           }}
         >
           <span className="note-ref-ic">{found.icon || '📄'}</span>
@@ -800,9 +798,7 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
             created_at: now,
           })
           if (editor.isEditable) updateAttributes({ noteId: id, title: label })
-          requestOpenNote(id)
-          close()
-          navigate('/notes')
+          navigate(notePath(id), REVEAL)
         }}
       >
         <Plus size={11} />
@@ -839,12 +835,13 @@ export const NoteRefNode = Node.create({
   },
 })
 
-function TaskRefView({ node }: NodeViewProps) {
+function TaskRefView({ node, editor, updateAttributes }: NodeViewProps) {
+  const taskId = String(node.attrs.taskId ?? '')
   const title = String(node.attrs.title ?? '')
   const { tasks, columns, milestones } = usePick('tasks', 'columns', 'milestones')
   const { open } = useOpenTask()
 
-  const found = tasks.find((t) => t.title.toLowerCase() === title.toLowerCase())
+  const found = findTask(tasks, { taskId, title })
   if (found) {
     const isDone = !!columns.find((c) => c.id === found.column_id)?.is_done
     const stage = milestones.find((m) => m.id === found.milestone_id)
@@ -878,7 +875,9 @@ function TaskRefView({ node }: NodeViewProps) {
           e.preventDefault()
           e.stopPropagation()
           const t = createTask(title)
-          if (t) open(t.id, true)
+          if (!t) return
+          if (editor.isEditable) updateAttributes({ taskId: t.id })
+          open(t.id, true)
         }}
       >
         <Plus size={11} />
@@ -897,6 +896,7 @@ export const TaskRefNode = Node.create({
 
   addAttributes() {
     return {
+      taskId: { default: '' },
       title: { default: '' },
     }
   },

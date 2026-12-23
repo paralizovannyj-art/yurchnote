@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
-  Check, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoreHorizontal, MoveVertical,
+  Check, ChevronLeft, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoreHorizontal, MoveVertical,
   PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Trash2, Upload,
 } from 'lucide-react'
 import { api } from '../../data'
@@ -13,7 +13,8 @@ import { EmojiPicker } from '../../components/EmojiPicker'
 import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { relTime } from '../../lib/dates'
 import { IMAGE_ACCEPT } from '../../lib/media'
-import { NOTE_COVER_PRESETS, resolveNoteCover } from '../../lib/notesNav'
+import { copyNoteLink } from '../../lib/copyNoteLink'
+import { NOTE_COVER_PRESETS, noteUrl, resolveNoteCover } from '../../lib/notesNav'
 import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
 import { noteMarkdown } from '../../lib/legacyMoodboard'
 import { NoteHistory } from './NoteHistory'
@@ -25,6 +26,7 @@ export function NoteEditor({
   folders,
   listHidden,
   onToggleList,
+  onBack,
   onCreateFolderForNote,
   onSelectNote,
 }: {
@@ -32,6 +34,8 @@ export function NoteEditor({
   folders: NoteFolder[]
   listHidden: boolean
   onToggleList: () => void
+  /** Есть только на телефоне: там список и заметка — отдельные экраны */
+  onBack?: () => void
   onCreateFolderForNote: (noteId: string) => void
   onSelectNote: (noteId: string) => void
 }) {
@@ -321,6 +325,42 @@ export function NoteEditor({
 
   const cover = resolveNoteCover(coverUrl, coverY)
 
+  // Где поставить курсор, когда включится правка: место в тексте или название
+  const cursorRef = useRef<number | 'title' | null>(null)
+  useEffect(() => {
+    if (locked) return
+    const at = cursorRef.current
+    cursorRef.current = null
+    if (at === 'title') titleRef.current?.focus()
+    else if (at !== null) editorApiRef.current?.focusAt(at)
+  }, [locked])
+
+  useEffect(() => {
+    if (!locked) return
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
+      if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return
+      if (document.querySelector('.overlay, .lightbox-overlay, .spotlight-overlay, .notif-popover, .ctx-menu')) return
+      if (e.key.toLowerCase() === 'e' || e.code === 'KeyE') {
+        e.preventDefault()
+        setLocked(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [locked])
+
+  const editFromDoubleClick = (e: React.MouseEvent) => {
+    if (!locked) return
+    const el = e.target as HTMLElement
+    if (el.closest('a, button, input, label, img, video, audio, .doc-img-block, .doc-audio-block, .note-ref, .task-ref')) return
+    if (el.closest('.gdd-title')) cursorRef.current = 'title'
+    else if (el.closest('.ProseMirror')) cursorRef.current = editorApiRef.current?.posAt(e.clientX, e.clientY) ?? null
+    else return
+    setLocked(false)
+  }
+
   const finishEditing = () => {
     setLocked(true)
     setIconPicker(false)
@@ -337,55 +377,71 @@ export function NoteEditor({
   }
 
   const who = profiles.find((p) => p.id === note.updated_by)
-  const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
+  const folder = folders.find((f) => f.id === note.folder_id)
+  const edited = `${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`
 
   return (
     <div className="note-editor gdd-shell">
       <div className="gdd-topbar">
         <div className="gdd-topbar-left">
-          <button
-            type="button"
-            className="icon-btn sm"
-            onClick={onToggleList}
-            title={listHidden ? 'Показать папки и заметки' : 'Скрыть боковую панель'}
-          >
-            {listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-          </button>
+          {onBack ? (
+            <button type="button" className="note-back" onClick={onBack}>
+              <ChevronLeft size={17} />Заметки
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="icon-btn sm"
+              onClick={onToggleList}
+              title={listHidden ? 'Показать список' : 'Скрыть список'}
+              aria-label={listHidden ? 'Показать список' : 'Скрыть список'}
+            >
+              {listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
+          )}
 
-          <select
-            className="select inline note-folder-sel"
-            value={validFolderId}
-            disabled={locked}
-            onChange={(e) => {
-              if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
-              const nextId = e.target.value || null
-              patch('notes', note.id, {
-                folder_id: nextId,
-                updated_at: new Date().toISOString(),
-                updated_by: me?.id ?? null,
-              })
-            }}
-            title="Папка документа"
-          >
-            <option value="">📄 Без папки</option>
-            {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
-            <option value="__new__">+ Новая папка…</option>
-          </select>
+          {locked ? (
+            <span className="note-crumb">{folder ? folder.name : 'Без папки'}</span>
+          ) : (
+            <select
+              className="note-folder-sel"
+              value={folder?.id ?? ''}
+              onChange={(e) => {
+                if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
+                const nextId = e.target.value || null
+                patch('notes', note.id, {
+                  folder_id: nextId,
+                  updated_at: new Date().toISOString(),
+                  updated_by: me?.id ?? null,
+                })
+              }}
+              title="Папка документа"
+            >
+              <option value="">📄 Без папки</option>
+              {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
+              <option value="__new__">+ Новая папка…</option>
+            </select>
+          )}
+          {!onBack && (
+            <>
+              <span className="note-crumb-sep" aria-hidden>/</span>
+              <span className="note-crumb current">{title || 'Без названия'}</span>
+            </>
+          )}
+        </div>
 
-          <span className="gdd-status muted">
+        <div className="gdd-topbar-right">
+          <span className="gdd-status muted" role="status" title={`Изменено: ${edited}`}>
             {uploading || coverUploading
               ? 'Загрузка файлов…'
               : unsaved
               ? 'Не сохранено — повторяем попытку…'
               : dirty
               ? 'Сохранение…'
-              : `Сохранено · ${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`}
+              : locked || onBack ? '' : 'Сохранено'}
           </span>
-        </div>
-
-        <div className="gdd-topbar-right">
           {locked ? (
-            <button type="button" className="btn sm" onClick={() => setLocked(false)}>
+            <button type="button" className="btn sm" onClick={() => setLocked(false)} title="Редактировать (E или двойной клик по тексту)">
               <Pencil size={13} />Редактировать
             </button>
           ) : (
@@ -400,14 +456,6 @@ export function NoteEditor({
             title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
           >
             <ListTree size={15} />
-          </button>
-          <button
-            type="button"
-            className={'icon-btn sm' + (wide ? ' active-tool' : '')}
-            onClick={toggleWide}
-            title={wide ? 'Узкая страница (как в Notion)' : 'На всю ширину'}
-          >
-            {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
           <button
             ref={menuBtnRef}
@@ -427,13 +475,25 @@ export function NoteEditor({
                 {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
                 <span>{note.pinned ? 'Открепить' : 'Закрепить'}</span>
               </button>
+              <button type="button" className="ctx-item" role="menuitem" onClick={() => { setMenuOpen(false); void copyNoteLink(noteUrl(note.id)) }}>
+                <Link2 size={14} /><span>Скопировать ссылку</span>
+              </button>
               <button type="button" className="ctx-item" role="menuitem" onClick={() => { setMenuOpen(false); flush(); setHistory(true) }}>
                 <History size={14} /><span>История версий</span>
               </button>
+              {!onBack && (
+                <button type="button" className="ctx-item" role="menuitemcheckbox" aria-checked={wide} onClick={() => { setMenuOpen(false); toggleWide() }}>
+                  {wide ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+                  <span className="ctx-text">На всю ширину</span>
+                  {wide && <Check size={13} />}
+                </button>
+              )}
               <div className="ctx-sep" />
               <button type="button" className="ctx-item danger" role="menuitem" onClick={() => { setMenuOpen(false); setConfirm(true) }}>
                 <Trash2 size={14} /><span>Удалить заметку</span>
               </button>
+              <div className="ctx-sep" />
+              <div className="note-menu-info">Изменено: {edited}</div>
             </PopMenu>
           )}
         </div>
@@ -503,7 +563,7 @@ export function NoteEditor({
             </div>
           )}
 
-          <div className={'gdd-page' + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
+          <div className={'gdd-page' + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')} onDoubleClick={editFromDoubleClick}>
             <div className={'gdd-hero-wrap' + (coverPicker ? ' picker-open' : '')}>
               {cover.kind === 'none' && !locked && (
                 <div className="gdd-hero-hover-bar">
@@ -610,6 +670,7 @@ export function NoteEditor({
               onSectionAdded={() => { if (!narrowToc) setTocOpen(true) }}
               editable={!locked}
               variant="document"
+              sourceNote={{ id: note.id, title: title.trim() || 'Без названия' }}
               placeholder="Начните писать диздок… Введите «/» для таблиц и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
               editorApiRef={editorApiRef}
             />

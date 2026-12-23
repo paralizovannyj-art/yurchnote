@@ -71,10 +71,10 @@ export default function App() {
         <div className="app">
           <Sidebar />
           <main className="main">
-            <div key={location.pathname} className="page-transition">
+            <div key={location.pathname.split('/')[1]} className="page-transition">
               <Routes>
                 <Route path="/" element={<BoardPage />} />
-                <Route path="/notes" element={<NotesPage />} />
+                <Route path="/notes/:noteId?" element={<NotesPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>

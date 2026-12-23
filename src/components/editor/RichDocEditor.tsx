@@ -8,9 +8,9 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
-  Bold, CheckSquare, Code, Film, Heading1, Heading2, Heading3,
-  ImagePlus, Italic, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
-  Quote, Strikethrough, Table2, TableOfContents, Type, Volume2,
+  CheckSquare, Code, Heading1, Heading2, Heading3,
+  ImagePlus, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
+  Quote, Table2, TableOfContents, Type,
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
@@ -19,15 +19,17 @@ import { createTask } from '../../lib/tasks'
 import { uid } from '../../lib/positions'
 import { GAMEDEV_TEMPLATES } from '../../lib/templates'
 import {
-  ALL_MEDIA_ACCEPT, AUDIO_ACCEPT, IMAGE_ACCEPT, VIDEO_ACCEPT,
-  cleanMediaTitle, extractMediaFiles, resolveMediaFile,
+  ALL_MEDIA_ACCEPT, cleanMediaTitle, extractMediaFiles, resolveMediaFile,
 } from '../../lib/media'
 import {
   DocAudio, DocCallout, DocImage, DocTable, DocToc, DocVideo, NoteRefNode, TaskRefNode, TextColor,
   extractHeadings,
 } from './extensions'
-import { HistoryButtons } from './HistoryButtons'
-import { TextColorButton } from './TextColorButton'
+import { BlockHandle } from './BlockHandle'
+import { EditorToolbar, type InsertItem } from './EditorToolbar'
+import { KeepSelection } from './keepSelection'
+import { SelectionToolbar } from './SelectionToolbar'
+import { linkTask, planTask } from './taskFromSelection'
 import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
 import type { Priority } from '../../data/types'
@@ -37,6 +39,9 @@ export type { DocHeading }
 export interface RichEditorHandle {
   focus(): void
   scrollToPos(pos: number): void
+  /** Место в тексте под точкой экрана */
+  posAt(x: number, y: number): number | null
+  focusAt(pos: number): void
   /** Добавляет пустой раздел (заголовок) в конец документа и ставит в него курсор */
   appendSection(): void
   clear(): void
@@ -126,6 +131,46 @@ function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boole
   }
 
   return null
+}
+
+/** Выделенный текст становится задачей на доске, а в тексте остаётся ссылка на неё */
+function createTaskFromSelection(editor: Editor, sourceNote?: { id: string; title: string }) {
+  const plan = planTask(editor.state)
+  if (!plan) return
+  const { tasks, toast } = useStore.getState()
+  // Задача с таким названием уже есть: дубль не нужен, хватит ссылки
+  const existing = tasks.find((t) => t.title.trim().toLowerCase() === plan.title.toLowerCase())
+  let task = existing ?? null
+  if (!task) {
+    const back = sourceNote ? docToMarkdown({
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [
+        { type: 'text', text: 'Из заметки ' },
+        { type: 'noteRef', attrs: { noteId: sourceNote.id, title: sourceNote.title } },
+      ] }],
+    }).trim() : ''
+    task = createTask(plan.title, undefined, { description: [plan.description, back].filter(Boolean).join('\n\n') })
+    if (!task) return
+  }
+  editor.view.dispatch(linkTask(editor.state, plan, task))
+  editor.view.focus()
+  const column = useStore.getState().columns.find((c) => c.id === task.column_id)
+  toast(existing
+    ? `Задача «${task.title}» уже есть — добавлена ссылка`
+    : `Задача создана${column ? ` в колонке «${column.title}»` : ''}`)
+}
+
+/** Пустая строка под блоком и сразу меню «/», чтобы выбрать, что в ней будет */
+function insertBelow(editor: Editor, pos: number) {
+  const { doc } = editor.state
+  const node = doc.nodeAt(pos)
+  if (!node) return
+  const at = pos + node.nodeSize
+  const isItem = node.type.name === 'listItem' || node.type.name === 'taskItem'
+  const row = isItem ? { type: node.type.name, content: [{ type: 'paragraph' }] } : { type: 'paragraph' }
+  const chain = editor.chain().focus().insertContentAt(at, row).setTextSelection(at + (isItem ? 2 : 1))
+  if (!isItem) chain.insertContent('/')
+  chain.scrollIntoView().run()
 }
 
 /** Если выделен целый блок (таблица, картинка), переводит курсор под него, чтобы вставка его не заменила. */
@@ -240,6 +285,7 @@ export function RichDocEditor({
   placeholder = 'Начните писать… Введите «/» для блоков или Ctrl+V / перетащите фото, видео и звук',
   variant = 'document',
   onSectionAdded,
+  sourceNote,
   editorApiRef,
 }: {
   value: string
@@ -251,12 +297,15 @@ export function RichDocEditor({
   editable?: boolean
   placeholder?: string
   variant?: 'document' | 'field' | 'comment'
+  /** Заметка, которую правят: задача из её текста получит ссылку обратно */
+  sourceNote?: { id: string; title: string }
   editorApiRef?: MutableRefObject<RichEditorHandle | null>
 }) {
   const tasks = useStore((s) => s.tasks)
   const notes = useStore((s) => s.notes)
   const noteFolders = useStore((s) => s.note_folders)
   const profiles = useStore((s) => s.profiles)
+  const wrapRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [fileAccept, setFileAccept] = useState(ALL_MEDIA_ACCEPT)
   const [dragOver, setDragOver] = useState(false)
@@ -431,9 +480,7 @@ export function RichDocEditor({
     { id: 'ol', label: 'Нумерованный список', hint: '1. 2. 3.', keywords: 'нумерованный список 1 ol', icon: <ListOrdered size={14} />, run: (ed) => ed.chain().focus().toggleOrderedList().run() },
     { id: 'quote', label: 'Цитата', hint: 'Выделить мысль', keywords: 'цитата quote', icon: <Quote size={14} />, run: (ed) => ed.chain().focus().toggleBlockquote().run() },
     { id: 'code', label: 'Блок кода', hint: 'Фрагмент кода или формула', keywords: 'код code', icon: <Code size={14} />, run: (ed) => ed.chain().focus().toggleCodeBlock().run() },
-    { id: 'img', label: 'Фото / GIF', hint: 'Вставить изображение в текст', keywords: 'фото картинка скрин изображение gif img', icon: <ImagePlus size={14} />, run: () => triggerMediaPicker(IMAGE_ACCEPT) },
-    { id: 'video', label: 'Видео геймплея', hint: 'Клип .mp4 или .webm прямо в текст', keywords: 'видео клип mp4 webm геймплей video clip', icon: <Film size={14} />, run: () => triggerMediaPicker(VIDEO_ACCEPT) },
-    { id: 'audio', label: 'Звук / Музыка', hint: 'Аудио .mp3, .wav или .ogg с плеером', keywords: 'звук аудио музыка sfx mp3 wav ogg audio sound', icon: <Volume2 size={14} />, run: () => triggerMediaPicker(AUDIO_ACCEPT) },
+    { id: 'media', label: 'Фото, видео или звук', hint: 'Также Ctrl+V или перетащить файл', keywords: 'фото картинка скрин изображение gif img видео клип mp4 webm геймплей video clip звук аудио музыка sfx mp3 wav ogg audio sound', icon: <ImagePlus size={14} />, run: () => triggerMediaPicker() },
     {
       id: 'wiki',
       label: 'Ссылка на заметку / задачу',
@@ -456,6 +503,13 @@ export function RichDocEditor({
       },
     })),
   ], [addSection, insertCallout, insertTable, insertToc, triggerMediaPicker, variant])
+
+  const insertItems = useMemo<InsertItem[]>(() => {
+    const byId = new Map<string, InsertItem>(slashCommands.map((c) => [c.id, c]))
+    byId.set('callout', { ...byId.get('callout-idea')!, label: 'Врезка', icon: <Lightbulb size={14} /> })
+    byId.set('wiki', { ...byId.get('wiki')!, label: 'Заметка или задача' })
+    return ['media', 'table', 'callout', 'wiki', 'ol', 'hr', 'section', 'toc'].flatMap((id) => byId.get(id) ?? [])
+  }, [slashCommands])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -531,7 +585,9 @@ export function RichDocEditor({
         // В режиме чтения ссылки открывает сам браузер, при правке клик только ставит курсор
         link: { openOnClick: false, autolink: true },
         underline: false,
+        dropcursor: { color: 'var(--accent)', width: 2 },
       }),
+      KeepSelection,
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: ({ node }) => (node.type.name === 'heading' ? 'Название раздела' : placeholder) }),
@@ -725,7 +781,7 @@ export function RichDocEditor({
         .focus()
         .deleteRange({ from: cur.from, to: cur.to })
         .insertContent([
-          { type: 'taskRef', attrs: { title: opt.title } },
+          { type: 'taskRef', attrs: { taskId: opt.id, title: opt.title } },
           { type: 'text', text: ' ' },
         ])
         .run()
@@ -736,7 +792,7 @@ export function RichDocEditor({
         .focus()
         .deleteRange({ from: cur.from, to: cur.to })
         .insertContent([
-          { type: 'taskRef', attrs: { title: finalTitle } },
+          { type: 'taskRef', attrs: { taskId: t?.id ?? '', title: finalTitle } },
           { type: 'text', text: ' ' },
         ])
         .run()
@@ -771,6 +827,13 @@ export function RichDocEditor({
               const dom = editor.view.nodeDOM(pos)
               if (dom instanceof HTMLElement) scrollToHeading(dom)
             } catch { /* ignore */ }
+          },
+          posAt: (x: number, y: number) => editor.view.posAtCoords({ left: x, top: y })?.pos ?? null,
+          focusAt: (pos: number) => {
+            const { state, view } = editor
+            const at = Math.min(pos, state.doc.content.size)
+            view.dispatch(state.tr.setSelection(TextSelection.near(state.doc.resolve(at))))
+            view.focus()
           },
           clear: () => {
             lastEmittedRef.current = ''
@@ -815,6 +878,7 @@ export function RichDocEditor({
 
   return (
     <div
+      ref={wrapRef}
       className={`rich-editor variant-${variant}` + (!editable ? ' readonly' : '') + (dragOver ? ' drag-over' : '')}
       onDragEnter={(e) => {
         if (!editable || !e.dataTransfer?.types?.includes('Files')) return
@@ -842,86 +906,14 @@ export function RichDocEditor({
       }}
     >
       {showToolbar && (
-        <div className="rich-toolbar" onMouseDownCapture={() => followInputFocus(editor)}>
-          {variant === 'document' && (
-            <>
-              <HistoryButtons editor={editor} />
-              <span className="rt-sep" />
-              <button type="button" className="rt-btn rt-section" onMouseDown={(e) => { e.preventDefault(); addSection(editor) }} title="Сделать строку разделом оглавления (повторно — убрать)">
-                <TableOfContents size={14} />
-                Раздел
-              </button>
-              <span className="rt-sep" />
-            </>
-          )}
-          <button type="button" className={'rt-btn' + (editor.isActive('heading', { level: 1 }) ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleHeading({ level: 1 }).run() }} title="Заголовок 1">
-            <Heading1 size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('heading', { level: 2 }) ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleHeading({ level: 2 }).run() }} title="Заголовок 2">
-            <Heading2 size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('heading', { level: 3 }) ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleHeading({ level: 3 }).run() }} title="Заголовок 3">
-            <Heading3 size={14} />
-          </button>
-          <span className="rt-sep" />
-          <button type="button" className={'rt-btn' + (editor.isActive('bold') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBold().run() }} title="Жирный (Ctrl+B)">
-            <Bold size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('italic') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleItalic().run() }} title="Курсив (Ctrl+I)">
-            <Italic size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('strike') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleStrike().run() }} title="Зачёркнутый">
-            <Strikethrough size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('code') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleCode().run() }} title="Код">
-            <Code size={14} />
-          </button>
-          <TextColorButton editor={editor} />
-          <span className="rt-sep" />
-          <button type="button" className={'rt-btn' + (editor.isActive('taskList') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleTaskList().run() }} title="Чек-лист">
-            <CheckSquare size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('bulletList') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBulletList().run() }} title="Маркированный список">
-            <List size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('orderedList') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleOrderedList().run() }} title="Нумерованный список">
-            <ListOrdered size={14} />
-          </button>
-          <button type="button" className={'rt-btn' + (editor.isActive('blockquote') ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleBlockquote().run() }} title="Цитата">
-            <Quote size={14} />
-          </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().setHorizontalRule().run() }} title="Разделитель">
-            <Minus size={14} />
-          </button>
-          <span className="rt-sep" />
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertTable(editor) }} title="Таблица баланса (/таблица)">
-            <Table2 size={14} />
-          </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertCallout(editor, 'idea') }} title="Цветная врезка (/врезка)">
-            <Lightbulb size={14} />
-          </button>
-          {variant !== 'document' && (
-            <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToc(editor) }} title="Оглавление (/оглавление)">
-              <TableOfContents size={14} />
-            </button>
-          )}
-          <span className="rt-sep" />
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(IMAGE_ACCEPT) }} title="Вставить фото / GIF (также Ctrl+V)">
-            <ImagePlus size={14} />
-          </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(VIDEO_ACCEPT) }} title="Вставить видео геймплея (.mp4, .webm)">
-            <Film size={14} />
-          </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(AUDIO_ACCEPT) }} title="Вставить звук / музыку (.mp3, .wav, .ogg)">
-            <Volume2 size={14} />
-          </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); leaveSelectedBlock(editor); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку или задачу ([[)">
-            <Link2 size={14} />
-          </button>
-        </div>
+        <EditorToolbar editor={editor} insertItems={insertItems} onPointerIntoToolbar={() => followInputFocus(editor)} />
       )}
 
       <EditorContent editor={editor} />
+      {showToolbar && <SelectionToolbar editor={editor} wrapRef={wrapRef} blocked={!!popup} onCreateTask={() => createTaskFromSelection(editor, sourceNote)} />}
+      {editable && variant === 'document' && (
+        <BlockHandle editor={editor} wrapRef={wrapRef} onInsertBelow={(pos) => insertBelow(editor, pos)} />
+      )}
 
       <input
         ref={fileInputRef}

@@ -1,19 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Plus, X } from 'lucide-react'
 import type { DocHeading } from '../../lib/headings'
+import { useMediaQuery } from '../../lib/useMediaQuery'
 
 const NARROW = '(max-width: 1100px)'
 
-export function useNarrowToc() {
-  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW).matches)
-  useEffect(() => {
-    const mq = window.matchMedia(NARROW)
-    const on = () => setNarrow(mq.matches)
-    mq.addEventListener('change', on)
-    return () => mq.removeEventListener('change', on)
-  }, [])
-  return narrow
-}
+export const useNarrowToc = () => useMediaQuery(NARROW)
 
 /** Номер раздела, который сейчас читают: последний заголовок, ушедший под верх полотна. */
 function currentIndex(canvas: HTMLElement): number {

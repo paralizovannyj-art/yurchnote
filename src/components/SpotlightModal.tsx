@@ -7,7 +7,7 @@ import {
 import { byPos, usePick } from '../store'
 import { Avatar, EscGuard, prio } from './ui'
 import { createTask, effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
-import { requestOpenNote } from '../lib/notesNav'
+import { REVEAL, notePath } from '../lib/notesNav'
 import { noteMarkdown } from '../lib/legacyMoodboard'
 import { uid } from '../lib/positions'
 import { useTheme } from '../lib/theme'
@@ -29,6 +29,7 @@ function stripMarkdown(md: string): string {
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
     .replace(/\[\[note:[^|\]]+\|([^\]]+)\]\]/gi, '$1')
     .replace(/\[\[note:([^\]]+)\]\]/gi, '$1')
+    .replace(/\[\[task:[\w-]+\|([^\]]+)\]\]/gi, '$1')
     .replace(/\[\[([^\]]+)\]\]/g, '$1')
     .replace(/^\s*:::toggle(?:-closed)?\s*/gim, '')
     .replace(/^\s*:::\s*$/gm, '')
@@ -127,8 +128,7 @@ export function SpotlightModal() {
         updated_at: now,
         created_at: now,
       })
-      requestOpenNote(id)
-      navigate({ pathname: '/notes', search: '' })
+      navigate(notePath(id), REVEAL)
       close()
     }
 
@@ -160,8 +160,7 @@ export function SpotlightModal() {
         badgeColor: folder?.color,
         icon: <span className="spotlight-emoji">{n.icon || '📄'}</span>,
         run: () => {
-          requestOpenNote(n.id)
-          navigate({ pathname: '/notes', search: '' })
+          navigate(notePath(n.id), REVEAL)
           close()
         },
       })

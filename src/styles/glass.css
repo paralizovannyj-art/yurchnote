@@ -36,7 +36,7 @@ body {
   box-shadow: var(--glass-edge), var(--shadow);
 }
 /* Панели с содержимым: ровный фон без стекла и теней */
-.note-editor, .card-block, .notes-list-wrap, .route-panel, .add-col-card { background: var(--panel); border: 1px solid var(--stroke); }
+.notes, .card-block, .route-panel, .add-col-card { background: var(--panel); border: 1px solid var(--stroke); }
 .col { background: var(--well); border: 1px solid transparent; }
 .modal, .drawer, .toast { background: linear-gradient(180deg, var(--sheen), transparent 35%), var(--glass-strong); }
 
@@ -50,7 +50,6 @@ body {
 .btn:disabled { opacity: 0.45; cursor: default; filter: saturate(0.4); }
 .btn:disabled:active { transform: none; }
 .note-editor > div:first-child { min-width: 0; }
-.note-editor .title-input { flex: 1 1 140px; min-width: 140px; }
 .page-head { padding-top: 12px; }
 .page-head h1 { font-size: 26px; font-weight: 700; letter-spacing: -0.03em; }
 .page-body, .toolbar { }
@@ -130,7 +129,7 @@ body {
 .notes-list { background: transparent; }
 .note-item { border-radius: var(--r1); }
 .note-item.active { background: var(--hover); }
-.note-editor, .card-block { border-radius: var(--r2); }
+.card-block { border-radius: var(--r2); }
 .login-card { border-radius: var(--r3); padding: 32px; }
 .login-card h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; }
 .swatch.on { border-color: var(--text); }

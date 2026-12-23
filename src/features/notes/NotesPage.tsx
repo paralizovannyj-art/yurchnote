@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import {
   DndContext, DragOverlay, closestCenter, pointerWithin, type CollisionDetection, type DragEndEvent,
   type DragStartEvent,
@@ -9,12 +10,13 @@ import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
 import { stripNoteSyntax } from '../../lib/textColors'
 import {
-  ChevronDown, ChevronRight, FolderPlus, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search,
+  ChevronDown, ChevronRight, FolderPlus, PanelLeftOpen, Pin, Plus, Search,
 } from 'lucide-react'
-import { usePick, useStore, byPos } from '../../store'
+import { usePick, byPos } from '../../store'
 import { EmptyState } from '../../components/ui'
 import { posBetween, uid } from '../../lib/positions'
-import { OPEN_NOTE_EVENT, consumePendingNoteId } from '../../lib/notesNav'
+import { notePath, type NoteNavState } from '../../lib/notesNav'
+import { PHONE, useMediaQuery } from '../../lib/useMediaQuery'
 import { noteMarkdown } from '../../lib/legacyMoodboard'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
@@ -24,12 +26,37 @@ import { DropSection, SidebarContextMenu, SortableFolderGroup, SortableNoteItem,
 const byNotePos = (a: Note, b: Note) =>
   (a.position ?? 0) - (b.position ?? 0) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)
 
+const COLLAPSED_KEY = 'notes-collapsed-folders'
+
+function storedCollapsed(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '{}') ?? {}
+  } catch {
+    return {}
+  }
+}
+
+/** Последняя открытая заметка: к ней возвращаемся с доски */
+let lastNoteId: string | null = null
+
 export default function NotesPage() {
+  const { noteId } = useParams()
+  const location = useLocation()
+  const navigate = useNavigate()
   const { notes, note_folders, add, patch, del, me, toast } = usePick('notes', 'note_folders', 'add', 'patch', 'del', 'me', 'toast')
   const [q, setQ] = useState('')
-  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>(storedCollapsed)
   const [listHidden, setListHidden] = useState(() => localStorage.getItem('notes-list-hidden') === '1')
-  const [sel, setSel] = useState<string | null>(() => consumePendingNoteId())
+  // На телефоне виден либо список, либо открытая заметка
+  const phone = useMediaQuery(PHONE)
+  const noteOpen = !!noteId
+  const listScroll = useRef(0)
+  const openNote = (id: string) => {
+    if (!noteOpen) listScroll.current = window.scrollY
+    if (id === noteId) return
+    const state: NoteNavState = { fromList: !noteOpen }
+    navigate(notePath(id), { state })
+  }
   const [folderModal, setFolderModal] = useState<{ folder: NoteFolder | null; assignNoteId?: string } | null>(null)
   const [deletingFolder, setDeletingFolder] = useState<NoteFolder | null>(null)
   const [ctx, setCtx] = useState<SidebarCtx | null>(null)
@@ -39,21 +66,45 @@ export default function NotesPage() {
   const folders = useMemo(() => [...note_folders].sort(byPos), [note_folders])
   const folderIdSet = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
 
+  const navState = location.state as NoteNavState | null
+  const closeNote = () => {
+    if (navState?.fromList) navigate(-1)
+    else navigate('/notes', { replace: true })
+  }
+
+  // Пришли по ссылке, из поиска или по прямому адресу: заметка должна быть видна в списке
+  const mountedRef = useRef(false)
   useEffect(() => {
-    const onOpenNote = (e: Event) => {
-      const noteId = (e as CustomEvent<{ noteId: string }>).detail?.noteId
-      if (!noteId) return
-      consumePendingNoteId()
-      setSel(noteId)
-      setQ('')
-      const target = useStore.getState().notes.find((n) => n.id === noteId)
-      if (target?.folder_id) {
-        setCollapsedFolders((prev) => ({ ...prev, [target.folder_id!]: false }))
-      }
+    const direct = !mountedRef.current
+    mountedRef.current = true
+    if (!noteId || (!direct && !navState?.reveal)) return
+    setQ('')
+    const target = notes.find((n) => n.id === noteId)
+    if (target?.folder_id && !target.pinned) {
+      setCollapsedFolders((prev) => ({ ...prev, [target.folder_id!]: false }))
     }
-    window.addEventListener(OPEN_NOTE_EVENT, onOpenNote)
-    return () => window.removeEventListener(OPEN_NOTE_EVENT, onOpenNote)
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.key])
+
+  useEffect(() => {
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsedFolders)) } catch { /* ignore */ }
+  }, [collapsedFolders])
+
+  // Открытую заметку удалили: уходим с её адреса. Если её не было с самого начала, об этом скажет страница
+  const opened = noteId ? notes.find((n) => n.id === noteId) : undefined
+  const seenRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (opened) {
+      seenRef.current = opened.id
+      lastNoteId = opened.id
+    } else if (noteId && seenRef.current === noteId) {
+      navigate('/notes', { replace: true })
+    }
+  }, [noteId, opened, navigate])
+
+  useLayoutEffect(() => {
+    if (phone) window.scrollTo(0, noteOpen ? 0 : listScroll.current)
+  }, [phone, noteOpen, noteId])
 
   const isDraggingNote = !!dragId && dragId.startsWith('note:')
   const dragNote = isDraggingNote ? notes.find((n) => n.id === dragId.slice(5)) : undefined
@@ -141,7 +192,14 @@ export default function NotesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtered, folderIdSet])
 
-  const current = notes.find((n) => n.id === sel) ?? filtered[0]
+  const current = noteId ? opened : (notes.find((n) => n.id === lastNoteId) ?? filtered[0])
+
+  // На компьютере заметка видна всегда, поэтому и адрес сразу её
+  const defaultId = !phone && !noteId ? current?.id : undefined
+  useEffect(() => {
+    if (defaultId) navigate({ pathname: notePath(defaultId), search: location.search }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [defaultId])
 
   const createNote = (folderId?: string | null) => {
     const targetId = folderId !== undefined
@@ -166,7 +224,7 @@ export default function NotesPage() {
       updated_at: now,
       created_at: now,
     })
-    setSel(id)
+    openNote(id)
     if (folderObj) setCollapsedFolders((prev) => ({ ...prev, [folderObj.id]: false }))
   }
 
@@ -189,7 +247,7 @@ export default function NotesPage() {
       updated_at: now,
       created_at: now,
     })
-    setSel(id)
+    openNote(id)
     toast('Заметка дублирована')
   }
 
@@ -333,46 +391,24 @@ export default function NotesPage() {
     }
   }
 
+  const showNote = !phone || noteOpen
+  const hidden = phone ? noteOpen : listHidden
+
   return (
     <>
-      <div className="page-head">
-        <h1>Заметки</h1>
-        <button type="button" className="btn" onClick={() => setFolderModal({ folder: null })}>
-          <FolderPlus size={15} />Папка
-        </button>
-        <button type="button" className="btn primary" onClick={() => createNote()}>
-          <Plus size={15} />Заметка
-        </button>
-      </div>
-
-      <div className="page-body">
+      <div className="page-body notes-body">
         <div className="notes">
-          {listHidden && (
-            <button
-              type="button"
-              className="notes-list-tab"
-              onClick={toggleList}
-              title="Показать папки и заметки"
-              aria-label="Показать папки и заметки"
-            >
-              <PanelLeftOpen size={15} />
-              <span>Показать папки и заметки</span>
-            </button>
-          )}
-          <div className={'notes-list-wrap' + (listHidden ? ' is-hidden' : '')} aria-hidden={listHidden}>
+          <div className={'notes-list-wrap' + (hidden ? ' is-hidden' : '')} aria-hidden={hidden}>
               <div className="notes-list-head">
                 <div className="search">
                   <Search size={14} />
-                  <input data-search={listHidden ? undefined : true} className="input" style={{ width: '100%' }} placeholder="Поиск ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
+                  <input data-search={hidden ? undefined : true} className="input" style={{ width: '100%' }} placeholder="Поиск ( / )" value={q} onChange={(e) => setQ(e.target.value)} />
                 </div>
-                <button
-                  type="button"
-                  className="icon-btn"
-                  onClick={toggleList}
-                  title="Свернуть папки и заметки"
-                  aria-label="Свернуть папки и заметки"
-                >
-                  <PanelLeftClose size={16} />
+                <button type="button" className="icon-btn" onClick={() => setFolderModal({ folder: null })} title="Новая папка" aria-label="Новая папка">
+                  <FolderPlus size={16} />
+                </button>
+                <button type="button" className="icon-btn" onClick={() => createNote()} title="Новая заметка" aria-label="Новая заметка">
+                  <Plus size={17} />
                 </button>
               </div>
 
@@ -389,19 +425,16 @@ export default function NotesPage() {
                       {() => (
                         <>
                           <div className="folder-head static">
-                            <Pin size={12} /><span>Закреплённые</span><span className="folder-cnt">{pinnedNotes.length}</span>
+                            <Pin size={12} /><span>Закреплённые</span>
                           </div>
                           <SortableContext items={pinnedNotes.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
-                            {pinnedNotes.map((n, idx) => (
+                            {pinnedNotes.map((n) => (
                               <SortableNoteItem
                                 key={n.id}
                                 note={n}
                                 active={current?.id === n.id}
                                 showPin
-                                canMoveUp={!q.trim() && idx > 0}
-                                canMoveDown={!q.trim() && idx < pinnedNotes.length - 1}
-                                onSelect={() => setSel(n.id)}
-                                onMove={(dir) => moveNoteOrder(n.id, dir)}
+                                onSelect={() => openNote(n.id)}
                                 onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
                               />
                             ))}
@@ -420,11 +453,9 @@ export default function NotesPage() {
                         isCollapsed={!!collapsedFolders[f.id]}
                         currentId={current?.id}
                         isDraggingNote={isDraggingNote}
-                        canReorderNotes={!q.trim()}
                         onToggle={() => setCollapsedFolders((p) => ({ ...p, [f.id]: !p[f.id] }))}
                         onCreateNote={() => createNote(f.id)}
-                        onSelectNote={setSel}
-                        onMoveNote={moveNoteOrder}
+                        onSelectNote={openNote}
                         onFolderMenu={(x, y) => setCtx({ kind: 'folder', folderId: f.id, x, y })}
                         onNoteMenu={(noteId, x, y) => setCtx({ kind: 'note', noteId, x, y })}
                         onEditFolder={() => setFolderModal({ folder: f })}
@@ -442,7 +473,7 @@ export default function NotesPage() {
                               {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
                               <span className="folder-icon">📄</span>
                               <span className="folder-name">Без папки</span>
-                              <span className="folder-cnt">{uncategorizedVisible.length}</span>
+                              {uncategorizedVisible.length > 0 && <span className="folder-cnt">{uncategorizedVisible.length}</span>}
                               <div className="folder-actions" onClick={(e) => e.stopPropagation()}>
                                 <button type="button" className="icon-btn sm" onClick={() => createNote(null)} title="Новая заметка без папки">
                                   <Plus size={13} />
@@ -451,15 +482,12 @@ export default function NotesPage() {
                             </div>
                             {!isCollapsed && (
                               <SortableContext items={uncategorizedVisible.map((n) => 'note:' + n.id)} strategy={verticalListSortingStrategy}>
-                                {uncategorizedVisible.map((n, idx) => (
+                                {uncategorizedVisible.map((n) => (
                                   <SortableNoteItem
                                     key={n.id}
                                     note={n}
                                     active={current?.id === n.id}
-                                    canMoveUp={!q.trim() && idx > 0}
-                                    canMoveDown={!q.trim() && idx < uncategorizedVisible.length - 1}
-                                    onSelect={() => setSel(n.id)}
-                                    onMove={(dir) => moveNoteOrder(n.id, dir)}
+                                    onSelect={() => openNote(n.id)}
                                     onContext={(x, y) => setCtx({ kind: 'note', noteId: n.id, x, y })}
                                   />
                                 ))}
@@ -471,9 +499,9 @@ export default function NotesPage() {
                     </DropSection>
                   )}
 
-                  {folders.length === 0 && filtered.length === 0 && (
+                  {filtered.length === 0 && (q.trim() || folders.length === 0) && (
                     <div className="muted" style={{ padding: 10, fontSize: 12 }}>
-                      Создайте папку или первую заметку
+                      {q.trim() ? 'Ничего не найдено' : 'Создайте папку или первую заметку'}
                     </div>
                   )}
                 </div>
@@ -488,7 +516,6 @@ export default function NotesPage() {
                     ) : dragFolder ? (
                       <div className="folder-head drag-overlay glass">
                         <span className="folder-icon">{dragFolder.icon}</span>
-                        <span className="dot" style={{ background: dragFolder.color, width: 6, height: 6 }} />
                         <span className="folder-name">{dragFolder.name}</span>
                       </div>
                     ) : null}
@@ -498,24 +525,40 @@ export default function NotesPage() {
               </DndContext>
           </div>
 
-          {current ? (
+          {showNote && (current ? (
             <NoteEditor
               key={current.id}
               note={current}
               folders={folders}
               listHidden={listHidden}
               onToggleList={toggleList}
+              onBack={phone ? closeNote : undefined}
               onCreateFolderForNote={(noteId) => setFolderModal({ folder: null, assignNoteId: noteId })}
               onSelectNote={(noteId) => {
-                setSel(noteId)
+                openNote(noteId)
                 setQ('')
               }}
             />
+          ) : noteId ? (
+            <div style={{ flex: 1 }}>
+              <EmptyState>Заметка не найдена. Возможно, её удалили.</EmptyState>
+              <div className="row-actions" style={{ justifyContent: 'center' }}>
+                <button type="button" className="btn" onClick={() => navigate('/notes', { replace: true })}>К заметкам</button>
+              </div>
+            </div>
           ) : (
             <div style={{ flex: 1 }}>
-              <EmptyState>Создайте первую заметку или организуйте разделы в папках слева.</EmptyState>
+              <EmptyState>{q.trim() ? 'Ничего не найдено.' : 'Заметок пока нет.'}</EmptyState>
+              <div className="row-actions" style={{ justifyContent: 'center' }}>
+                {listHidden && (
+                  <button type="button" className="btn" onClick={toggleList}><PanelLeftOpen size={15} />Показать список</button>
+                )}
+                {!q.trim() && (
+                  <button type="button" className="btn primary" onClick={() => createNote()}><Plus size={15} />Создать заметку</button>
+                )}
+              </div>
             </div>
-          )}
+          ))}
         </div>
       </div>
 

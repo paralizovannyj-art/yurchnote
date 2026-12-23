@@ -5,8 +5,9 @@ import ReactMarkdown from 'react-markdown'
 import { Check, Loader2, Plus } from 'lucide-react'
 import { usePick } from '../store'
 import { prio, useOpenTask } from './ui'
+import { findTask, parseTaskRef } from '../lib/taskRef'
 import { createTask } from '../lib/tasks'
-import { requestOpenNote } from '../lib/notesNav'
+import { REVEAL, notePath } from '../lib/notesNav'
 import { uid } from '../lib/positions'
 import { mediaKindFromSrc } from '../lib/media'
 import { escapeInlineText, nextFence } from '../lib/markdownText'
@@ -78,7 +79,7 @@ function replaceWikiOutsideCode(line: string, mentions: RegExp | null): string {
           const safeLabel = display.replace(/[\\[\]]/g, '\\$&')
           return `[${safeLabel}](#noteref:${encodeURIComponent(rest)})`
         }
-        const safeLabel = trimmed.replace(/[\\[\]]/g, '\\$&')
+        const safeLabel = (parseTaskRef(trimmed).title || 'Задача').replace(/[\\[\]]/g, '\\$&')
         return `[${safeLabel}](#taskref:${encodeURIComponent(trimmed)})`
       }).split(/(!?\[[^\]\n]*\]\([^\s)]*\))/g).map((x, j) => (j % 2 === 1 || !mentions ? x : x.replace(mentions, '[$&](#mention)'))).join('')
     })
@@ -210,7 +211,6 @@ function extractCalloutFromBlockquote(children: ReactNode): { variant: CalloutVa
 
 function NoteRefChip({ raw }: { raw: string }) {
   const { notes, note_folders, add, me } = usePick('notes', 'note_folders', 'add', 'me')
-  const { close } = useOpenTask()
   const navigate = useNavigate()
 
   const pipeIdx = raw.indexOf('|')
@@ -231,9 +231,7 @@ function NoteRefChip({ raw }: { raw: string }) {
         onClick={(e) => {
           e.preventDefault()
           e.stopPropagation()
-          requestOpenNote(found.id)
-          close()
-          navigate('/notes')
+          navigate(notePath(found.id), REVEAL)
         }}
       >
         <span className="note-ref-ic">{found.icon || '📄'}</span>
@@ -268,9 +266,7 @@ function NoteRefChip({ raw }: { raw: string }) {
           updated_at: now,
           created_at: now,
         })
-        requestOpenNote(id)
-        close()
-        navigate('/notes')
+        navigate(notePath(id), REVEAL)
       }}
     >
       <Plus size={11} />
@@ -283,14 +279,13 @@ function TaskRefChip({ raw }: { raw: string }) {
   const { tasks, columns, milestones } = usePick('tasks', 'columns', 'milestones')
   const { open } = useOpenTask()
 
-  const pipeIdx = raw.indexOf('|')
-  const lookup = pipeIdx >= 0 ? raw.slice(0, pipeIdx).trim() : raw
-  const display = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() : raw
-  const lower = lookup.toLowerCase()
+  const ref = parseTaskRef(raw)
+  // Без номера возможна и совсем старая запись: [[id или название|подпись]]
+  const pipeIdx = ref.taskId ? -1 : raw.indexOf('|')
+  const lookup = pipeIdx >= 0 ? raw.slice(0, pipeIdx).trim() : ref.title
+  const display = pipeIdx >= 0 ? raw.slice(pipeIdx + 1).trim() : ref.title
 
-  const found =
-    tasks.find((t) => t.id === lookup) ??
-    tasks.find((t) => t.title.trim().toLowerCase() === lower)
+  const found = findTask(tasks, { taskId: ref.taskId || lookup, title: lookup })
 
   if (found) {
     const isDone = !!columns.find((c) => c.id === found.column_id)?.is_done
@@ -306,7 +301,7 @@ function TaskRefChip({ raw }: { raw: string }) {
         {isDone
           ? <span className="task-ref-check"><Check size={10} /></span>
           : <span className="dot" style={{ background: p.color }} />}
-        <span>{display || found.title}</span>
+        <span>{(pipeIdx >= 0 && display) || found.title}</span>
       </button>
     )
   }

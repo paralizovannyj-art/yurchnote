@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom'
 import { useEsc } from './ui'
 
-/** Меню, которое открывается под кнопкой и прижато к её правому краю */
-export function PopMenu({ anchor, label, onClose, children }: {
+/** Меню, которое открывается под кнопкой и прижато к её краю */
+export function PopMenu({ anchor, align = 'right', label, onClose, children }: {
   anchor: HTMLElement
+  align?: 'left' | 'right'
   label: string
   onClose: () => void
   children: ReactNode
@@ -22,10 +23,10 @@ export function PopMenu({ anchor, label, onClose, children }: {
     const pad = 12
     const r = anchor.getBoundingClientRect()
     setPos({
-      left: Math.max(pad, Math.min(r.right - el.offsetWidth, window.innerWidth - el.offsetWidth - pad)),
+      left: Math.max(pad, Math.min(align === 'left' ? r.left : r.right - el.offsetWidth, window.innerWidth - el.offsetWidth - pad)),
       top: Math.max(pad, Math.min(r.bottom + 6, window.innerHeight - el.offsetHeight - pad)),
     })
-  }, [anchor])
+  }, [anchor, align])
 
   useEffect(() => {
     const close = () => closeRef.current()
@@ -48,7 +49,7 @@ export function PopMenu({ anchor, label, onClose, children }: {
   }, [anchor])
 
   return createPortal(
-    <div ref={ref} className="ctx-menu glass" role="menu" aria-label={label} style={pos}>
+    <div ref={ref} className="ctx-menu glass" role="menu" aria-label={label} style={pos} onMouseDown={(e) => e.preventDefault()}>
       {children}
     </div>,
     document.body,

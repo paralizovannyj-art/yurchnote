@@ -3,6 +3,7 @@ import { mediaKindFromSrc } from '../../lib/media'
 import {
   escapeInlineText, escapeLineStarts, nextFence, protectEscapes, restoreEscapes, restoreRaw,
 } from '../../lib/markdownText'
+import { formatTaskRef, parseTaskRef } from '../../lib/taskRef'
 import { COLOR_NAMES_RE, isTextColor } from '../../lib/textColors'
 
 export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
@@ -124,7 +125,7 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
         const title = pipeIdx >= 0 ? rest.slice(pipeIdx + 1).trim() : rest
         out.push({ type: 'noteRef', attrs: { noteId, title } })
       } else {
-        out.push({ type: 'taskRef', attrs: { title: raw } })
+        out.push({ type: 'taskRef', attrs: { ...parseTaskRef(raw) } })
       }
     } else if (match[3] !== undefined) {
       pushText(match[3], [{ type: 'code' }])
@@ -457,10 +458,7 @@ function serializeInline(nodes?: JSONContent[]): string {
     .map((node, i) => {
       if (node.type === 'hardBreak') return '\n'
       if (node.type === 'taskRef') {
-        const title = String(node.attrs?.title ?? '').trim()
-        // Пробел отличает задачу «toc» от маркера оглавления
-        if (title.toLowerCase() === 'toc') return `[[${title} ]]`
-        return title ? `[[${title}]]` : ''
+        return formatTaskRef({ taskId: String(node.attrs?.taskId ?? '').trim(), title: String(node.attrs?.title ?? '') })
       }
       if (node.type === 'noteRef') {
         const noteId = String(node.attrs?.noteId ?? '').trim()
