@@ -691,7 +691,8 @@ export default function TaskDrawer() {
   const task = useStore((s) => s.tasks.find((t) => t.id === openId))
 
   useEffect(() => {
-    if (ready && openId && !task) close()
+    // Без новой записи в истории: иначе «Назад» возвращает к удалённой задаче
+    if (ready && openId && !task) close(true)
   }, [ready, openId, task, close])
 
   if (!openId || !task) return null

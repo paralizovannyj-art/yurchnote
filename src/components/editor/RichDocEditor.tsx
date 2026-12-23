@@ -66,6 +66,8 @@ type WikiOption =
   | { kind: 'create-note'; title: string }
   | { kind: 'create-task'; title: string }
 
+const WIKI_QUERY_MAX = 60
+
 function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boolean): PopupState | null {
   if (!editor.isEditable || !editor.state.selection.empty) return null
   const { $from } = editor.state.selection
@@ -76,15 +78,16 @@ function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boole
   const lastWiki = parentText.lastIndexOf('[[')
   if (lastWiki >= 0) {
     const query = parentText.slice(lastWiki + 2)
-    if (!query.includes(']]') && !query.includes('\uFFFC')) {
+    // Забытые «[[» не должны держать меню открытым до конца абзаца
+    if (query.length <= WIKI_QUERY_MAX && !/^\s/.test(query) && !query.includes(']]') && !query.includes('\uFFFC')) {
       const coords = editor.view.coordsAtPos($from.pos)
       return {
         kind: 'wiki',
         from: blockStart + lastWiki,
         to: $from.pos,
         query,
-        left: Math.min(coords.left, window.innerWidth - 300),
-        top: Math.min(coords.bottom + 6, window.innerHeight - 320),
+        left: Math.max(8, Math.min(coords.left, window.innerWidth - 300)),
+        top: Math.max(8, Math.min(coords.bottom + 6, window.innerHeight - 320)),
       }
     }
   }
@@ -98,8 +101,8 @@ function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boole
         from: $from.pos - m[1].length - 1,
         to: $from.pos,
         query: m[1],
-        left: Math.min(coords.left, window.innerWidth - 280),
-        top: Math.min(coords.bottom + 6, window.innerHeight - 220),
+        left: Math.max(8, Math.min(coords.left, window.innerWidth - 280)),
+        top: Math.max(8, Math.min(coords.bottom + 6, window.innerHeight - 220)),
       }
     }
   }
@@ -116,8 +119,8 @@ function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boole
         from: blockStart + slashIndex,
         to: $from.pos,
         query,
-        left: Math.min(coords.left, window.innerWidth - 280),
-        top: Math.min(coords.bottom + 6, window.innerHeight - 320),
+        left: Math.max(8, Math.min(coords.left, window.innerWidth - 280)),
+        top: Math.max(8, Math.min(coords.bottom + 6, window.innerHeight - 320)),
       }
     }
   }

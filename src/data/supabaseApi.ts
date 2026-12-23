@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js'
+import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
 import { resolveMediaFile } from '../lib/media'
 import { SaveError, TABLES, TEXT_FIELD, type Api, type NoteVersion, type Profile, type Snapshot, type TableName } from './types'
 
@@ -14,7 +14,8 @@ export function createSupabaseApi(url: string, key: string): Api {
   const sb = createClient(url, key)
 
   async function ensureProfile(user: { id: string; email?: string; user_metadata?: Record<string, unknown> }): Promise<Profile> {
-    const { data } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle()
+    const { data, error: loadError } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle()
+    if (loadError) throw new Error('Не удалось загрузить профиль: ' + loadError.message)
     if (data) return data as Profile
     const fallback: Profile = {
       id: user.id,
@@ -23,7 +24,7 @@ export function createSupabaseApi(url: string, key: string): Api {
       created_at: new Date().toISOString(),
     }
     const { error } = await sb.from('profiles').insert(fallback as never)
-    if (error) throw new Error('Профиль не найден: ' + error.message)
+    if (error) throw new Error('Не удалось создать профиль: ' + error.message)
     return fallback
   }
 
@@ -56,7 +57,9 @@ export function createSupabaseApi(url: string, key: string): Api {
   return {
     mode: 'supabase',
     async getSession() {
-      const { data } = await sb.auth.getSession()
+      const { data, error } = await sb.auth.getSession()
+      // Без сети сессия остаётся в браузере: показываем ошибку с повтором, а не форму входа
+      if (error && isAuthRetryableFetchError(error)) throw new Error('Нет соединения с сервером')
       const user = data.session?.user
       return user ? ensureProfile(user) : null
     },
@@ -66,7 +69,9 @@ export function createSupabaseApi(url: string, key: string): Api {
       return ensureProfile(data.user)
     },
     async signOut() {
-      await sb.auth.signOut()
+      const { error } = await sb.auth.signOut()
+      // Без сети обычный выход оставляет сессию в браузере
+      if (error) await sb.auth.signOut({ scope: 'local' })
     },
     demoUsers: () => [],
     async loadAll() {

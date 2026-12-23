@@ -154,15 +154,15 @@ const operations: { [K in keyof Operations]: (db: Snapshot, args: Operations[K])
     db.notes = db.notes.map((n) =>
       !inside.includes(n.id) ? n : p_with_notes ? { ...n, deleted_at: p_at, deleted_by: by } : { ...n, folder_id: p_target })
     db.note_folders = db.note_folders.map((f) =>
-      f.id === p_folder ? { ...f, deleted_at: p_at, deleted_by: by, moved_note_ids: p_with_notes ? [] : inside } : f)
+      f.id === p_folder ? { ...f, deleted_at: p_at, deleted_by: by, moved_note_ids: p_with_notes ? [] : inside, moved_to: p_with_notes ? null : p_target } : f)
   },
   restore_folder(db, { p_folder }) {
     const f = db.note_folders.find((x) => x.id === p_folder)
     if (!f?.deleted_at) return
     db.notes = db.notes.map((n) =>
       n.folder_id === f.id && n.deleted_at === f.deleted_at ? { ...n, deleted_at: null, deleted_by: null }
-        : f.moved_note_ids?.includes(n.id) ? { ...n, folder_id: f.id } : n)
-    db.note_folders = db.note_folders.map((x) => (x.id === f.id ? { ...x, deleted_at: null, deleted_by: null, moved_note_ids: [] } : x))
+        : f.moved_note_ids?.includes(n.id) && (n.folder_id ?? null) === (f.moved_to ?? null) ? { ...n, folder_id: f.id } : n)
+    db.note_folders = db.note_folders.map((x) => (x.id === f.id ? { ...x, deleted_at: null, deleted_by: null, moved_note_ids: [], moved_to: null } : x))
   },
   purge_folder(db, { p_folder }) {
     const f = db.note_folders.find((x) => x.id === p_folder)

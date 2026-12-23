@@ -34,7 +34,7 @@ export const useStore = create<State>((set, get) => {
         ...inside.map((n): ChangeEvent => ({
           table: 'notes', type: 'UPDATE', row: { id: n.id, ...(withNotes ? mark : { folder_id: target?.id ?? null }) },
         })),
-        { table: 'note_folders', type: 'UPDATE', row: { id: folderId, ...mark, moved_note_ids: withNotes ? [] : inside.map((n) => n.id) } },
+        { table: 'note_folders', type: 'UPDATE', row: { id: folderId, ...mark, moved_note_ids: withNotes ? [] : inside.map((n) => n.id), moved_to: withNotes ? null : target?.id ?? null } },
       ],
       'Не удалось удалить папку',
     )
@@ -244,12 +244,12 @@ export const useStore = create<State>((set, get) => {
           'restore_folder',
           { p_folder: id },
           [
-            { table, type: 'UPDATE', row: { id, ...back, moved_note_ids: [] } },
+            { table, type: 'UPDATE', row: { id, ...back, moved_note_ids: [], moved_to: null } },
             ...s.trash.notes
               .filter((n) => n.folder_id === id && n.deleted_at === folder.deleted_at)
               .map((n): ChangeEvent => ({ table: 'notes', type: 'UPDATE', row: { id: n.id, ...back } })),
             ...s.notes
-              .filter((n) => folder.moved_note_ids?.includes(n.id))
+              .filter((n) => folder.moved_note_ids?.includes(n.id) && (n.folder_id ?? null) === (folder.moved_to ?? null))
               .map((n): ChangeEvent => ({ table: 'notes', type: 'UPDATE', row: { id: n.id, folder_id: id } })),
           ],
           'Не удалось восстановить',

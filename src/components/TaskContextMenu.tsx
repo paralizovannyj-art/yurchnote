@@ -316,6 +316,12 @@ export function TaskContextMenu() {
     return () => window.removeEventListener(OPEN_EVENT, h)
   }, [])
 
+  // Задачу удалили при открытом меню: без сброса оно всплыло бы снова после восстановления
+  const missing = !!payload && !task
+  useEffect(() => {
+    if (missing) close()
+  }, [missing])
+
   if (!payload || !task) return null
   return createPortal(
     <MenuInner key={`${task.id}-${payload.x}-${payload.y}`} task={task} x={payload.x} y={payload.y} onClose={close} />,

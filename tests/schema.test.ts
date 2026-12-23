@@ -66,6 +66,24 @@ test('папка возвращается со своими заметками',
   expect(await rows(`select folder_id from notes where id = '${id(30)}'`)).toEqual([{ folder_id: FOLDER }])
 })
 
+test('папка не забирает заметки, которые уже переложили', async () => {
+  const where = async () => (await rows(`select folder_id from notes where id in ('${id(40)}', '${id(41)}') order by id`)).map((r) => r.folder_id)
+  await db.exec(`insert into note_folders (id, name) values ('${id(50)}', 'a'), ('${id(51)}', 'b'), ('${id(52)}', 'c');
+    insert into notes (id, title, folder_id) values ('${id(40)}', 'stay', '${id(50)}'), ('${id(41)}', 'moved', '${id(50)}')`)
+  for (const target of [`'${id(51)}'`, 'null']) {
+    await db.exec(`update notes set folder_id = '${id(50)}' where id in ('${id(40)}', '${id(41)}');
+      select delete_folder('${id(50)}', ${target}, false, '${AT}');
+      update notes set folder_id = '${id(52)}' where id = '${id(41)}';
+      select restore_folder('${id(50)}')`)
+    expect(await where()).toEqual([id(50), id(52)])
+  }
+  // Папку, куда вынесли заметки, стёрли навсегда: они остались без папки и возвращаются
+  await db.exec(`select delete_folder('${id(50)}', '${id(51)}', false, '${AT}');
+    delete from note_folders where id = '${id(51)}'; select restore_folder('${id(50)}')`)
+  expect(await where()).toEqual([id(50), id(52)])
+  await db.exec(`delete from notes where id in ('${id(40)}', '${id(41)}'); delete from note_folders where id in ('${id(50)}', '${id(52)}')`)
+})
+
 test('очистка корзины не трогает живые записи', async () => {
   await db.exec(`select delete_folder('${FOLDER2}', null, false, '${AT}'); select purge_trash()`)
   expect(await rows(`select id from notes`)).toEqual([{ id: id(30) }])

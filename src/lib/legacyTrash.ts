@@ -41,7 +41,13 @@ function toRows(e: LegacyEntry, snap: Snapshot): Row[] {
   }
   if (e.kind === 'note') return [note(e.note, has('note_folders', e.note.folder_id) ? e.note.folder_id : null)]
   return [
-    { table: 'note_folders', row: { ...e.folder, ...mark, moved_note_ids: e.reassignedNotes.map((n) => n.id) } as unknown as Row['row'] },
+    {
+      table: 'note_folders',
+      row: {
+        ...e.folder, ...mark, moved_note_ids: e.reassignedNotes.map((n) => n.id),
+        moved_to: snap.notes.find((n) => n.id === e.reassignedNotes[0]?.id)?.folder_id ?? null,
+      } as unknown as Row['row'],
+    },
     ...e.deletedNotes.map((n) => note(n, e.folder.id)),
   ]
 }

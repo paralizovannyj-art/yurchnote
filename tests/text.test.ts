@@ -3,6 +3,7 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { docToMarkdown, markdownToDoc } from '../src/components/editor/markdownCodec'
 import { findMentions } from '../src/lib/mentions'
 import { mergeText } from '../src/lib/merge'
+import { plural } from '../src/lib/plural'
 import { buildArchive } from '../src/lib/exportData'
 import { createLocalApi } from '../src/data/localApi'
 import { GAMEDEV_TEMPLATES } from '../src/lib/templates'
@@ -32,6 +33,19 @@ describe('Markdown в редакторе', () => {
       const once = roundTrip(t.noteBody)
       expect(roundTrip(once)).toBe(once)
     }
+  })
+
+  test.each([
+    ['код с обратной кавычкой', [{ type: 'text', text: 'a `b', marks: [{ type: 'code' }] }, { type: 'text', text: ' и ещё' }]],
+    ['«!» вплотную к ссылке', [{ type: 'text', text: 'Смотри!' }, { type: 'text', text: 'тут', marks: [{ type: 'link', attrs: { href: 'https://a.b/c' } }] }]],
+  ])('текст не портится при сохранении: %s', (_, content) => {
+    const back = markdownToDoc(docToMarkdown({ type: 'doc', content: [{ type: 'paragraph', content }] })).content!
+    expect(back).toHaveLength(1)
+    expect(back[0].content!.map((n) => n.text).join('')).toBe(content.map((n) => n.text).join(''))
+  })
+
+  test('формы слов для чисел', () => {
+    expect([1, 2, 5, 11, 12, 21, 22, 25, 111].map((n) => plural(n, 'а', 'и', '-')).join('')).toBe('аи---аи--')
   })
 
   test('ссылка со скобками ведёт туда же', () => {

@@ -4,6 +4,7 @@ import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, GripVertical, MoreHorizontal, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useStore } from '../../store'
+import { plural } from '../../lib/plural'
 import { uid } from '../../lib/positions'
 import { createTask } from '../../lib/tasks'
 import { GAMEDEV_TEMPLATES, findMatchingLabelId, type TemplateId } from '../../lib/templates'
@@ -125,7 +126,7 @@ export function DeleteColumnModal({
   return (
     <Modal title={`Удалить колонку «${col.title}»`} onClose={onClose}>
       <p className="muted">
-        В этой колонке сейчас {taskCount} {taskCount === 1 ? 'задача' : taskCount < 5 ? 'задачи' : 'задач'} (по всем этапам). Выберите колонку, куда перенести их перед удалением:
+        В этой колонке сейчас {taskCount} {plural(taskCount, 'задача', 'задачи', 'задач')} (по всем этапам). Выберите колонку, куда перенести их перед удалением:
       </p>
       <div className="field">
         <label>Перенести задачи в</label>
@@ -238,7 +239,6 @@ export function Column({
   const [title, setTitle] = useState('')
   const [renameVal, setRenameVal] = useState(col.title)
   const [tplId, setTplId] = useState<TemplateId | null>(null)
-  const cancelRef = useRef(false)
   const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
 
   useEffect(() => {
@@ -263,7 +263,7 @@ export function Column({
         extra.description = tpl.taskBody
         if (tpl.suggestedPriority && !extra.priority) extra.priority = tpl.suggestedPriority
         const matchedLabel = findMatchingLabelId(tpl, labels)
-        if (matchedLabel) extra.label_ids = [matchedLabel]
+        if (matchedLabel) extra.label_ids = [...new Set([...(extra.label_ids ?? []), matchedLabel])]
       }
       createTask(title, col.id, extra)
     }
@@ -376,10 +376,9 @@ export function Column({
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') submit()
-              if (e.key === 'Escape') { cancelRef.current = true; setTitle(''); setTplId(null); setAdding(false) }
+              if (e.key === 'Escape') { setTitle(''); setTplId(null); setAdding(false) }
             }}
             onBlur={() => {
-              if (cancelRef.current) { cancelRef.current = false; return }
               submit()
               setAdding(false)
             }}

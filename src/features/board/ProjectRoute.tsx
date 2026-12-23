@@ -4,16 +4,10 @@ import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dn
 import { CSS } from '@dnd-kit/utilities'
 import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Minus, Pencil, Plus, X } from 'lucide-react'
 import { usePick, byPos } from '../../store'
+import { plural } from '../../lib/plural'
 import { uid } from '../../lib/positions'
 import { effectiveTaskStageId } from '../../lib/tasks'
 import type { Checkpoint, Milestone, StageStatus } from '../../data/types'
-
-function pluralTasks(n: number) {
-  const m10 = n % 10, m100 = n % 100
-  if (m10 === 1 && m100 !== 11) return 'задача'
-  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return 'задачи'
-  return 'задач'
-}
 
 const STATUS_LABEL: Record<StageStatus, string> = {
   done: 'Завершён',
@@ -231,7 +225,7 @@ function StageNode({
           <div className="stage-prog"><div style={{ width: pct + '%', background: stage.color }} /></div>
           <div className="stage-metrics">
             <span>{pct}%</span>
-            <span className="muted">{doneTasks}/{totalTasks} {pluralTasks(totalTasks)}</span>
+            <span className="muted">{doneTasks}/{totalTasks} {plural(totalTasks, 'задача', 'задачи', 'задач')}</span>
           </div>
         </div>
 
@@ -267,7 +261,7 @@ function StageNode({
                   }}
                 />
                 <button type="button" className="btn primary sm" onClick={submitCp} disabled={!cpTitle.trim()}>ОК</button>
-                <button type="button" className="icon-btn sm" onClick={() => setAddingCp(false)}><X size={13} /></button>
+                <button type="button" className="icon-btn sm" onClick={() => { setAddingCp(false); setCpTitle('') }}><X size={13} /></button>
               </div>
             ) : (
               <button type="button" className="cp-add" onClick={() => setAddingCp(true)}>

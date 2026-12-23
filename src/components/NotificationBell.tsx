@@ -60,8 +60,7 @@ function Popover({
     () =>
       notifications
         .filter((n) => n.user_id === me?.id)
-        .sort((a, b) => b.created_at.localeCompare(a.created_at))
-        .slice(0, 40),
+        .sort((a, b) => b.created_at.localeCompare(a.created_at)),
     [notifications, me?.id],
   )
   const unread = useMemo(() => myNotifs.filter((n) => !n.read), [myNotifs])
@@ -107,7 +106,7 @@ function Popover({
         </div>
       ) : (
         <div className="notif-list">
-          {myNotifs.map((n) => {
+          {myNotifs.slice(0, 40).map((n) => {
             const actor = profiles.find((p) => p.id === n.actor_id)
             const task = tasks.find((t) => t.id === n.task_id)
             const isComment = n.type === 'comment'

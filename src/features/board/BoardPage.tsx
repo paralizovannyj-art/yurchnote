@@ -549,7 +549,7 @@ export default function BoardPage() {
               type="button"
               className={'filter-chip' + (mine ? ' on' : '')}
               aria-pressed={mine}
-              onClick={() => { setMine((v) => !v); setAssignee('') }}
+              onClick={() => { setMine((v) => !v); setAssignee(''); setSelectedCpId(null) }}
               title="Мои задачи со всех этапов"
             >
               Мои задачи

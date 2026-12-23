@@ -129,8 +129,6 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
 .note-item.active { background: var(--accent-soft); color: var(--text); }
 .note-item .nt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .note-editor { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r2); padding: 22px 26px; overflow-y: auto; }
-.note-editor textarea { flex: 1; min-height: 320px; border: 0; background: transparent; resize: none; padding: 0; font-family: inherit; line-height: 1.65; }
-.note-editor textarea:focus { outline: none; }
 .note-editor .title-input { flex: 1; min-width: 0; text-overflow: ellipsis; }
 .icon-input { flex: none; width: 44px; font-size: 26px; text-align: center; background: transparent; border: 0; padding: 0; }
 
@@ -164,6 +162,10 @@ textarea.input { resize: vertical; min-height: 90px; font-family: inherit; }
   .brand { padding: 0; gap: 0; }
   .spacer { display: none; }
   .page-head, .toolbar { padding-left: 16px; padding-right: 16px; }
+  .page-head { gap: 8px; }
+  .page-head h1 { flex: 1 0 100%; }
+  .board-controls .search { flex: 1 1 100%; }
+  .board-controls .search .input { width: 100%; }
   .page-body { padding: 0 16px 16px; }
   .notes { flex-direction: column; }
   .notes-list { width: 100%; max-height: 160px; }

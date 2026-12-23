@@ -7,7 +7,7 @@ import { COLOR_NAMES_RE, isTextColor } from '../../lib/textColors'
 
 export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
 
-const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/(?:\([^\s()]*\)|[^\s)])+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
+const MEDIA_TOKEN_RE = /(?<!\\)!\[([^\]]*)\]\((https?:\/\/(?:\([^\s()]*\)|[^\s)])+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
 
 export function splitTableCells(line: string): string[] {
   let s = line.trim()
@@ -464,7 +464,7 @@ function serializeListItem(marker: string, item: JSONContent): string {
 function serializeInline(nodes?: JSONContent[]): string {
   if (!nodes) return ''
   return nodes
-    .map((node) => {
+    .map((node, i) => {
       if (node.type === 'hardBreak') return '\n'
       if (node.type === 'taskRef') {
         const title = String(node.attrs?.title ?? '').trim()
@@ -484,8 +484,13 @@ function serializeInline(nodes?: JSONContent[]): string {
         const marks = node.marks ?? []
         const has = (type: string) => marks.some((m) => m.type === type)
         const text = node.text ?? ''
-        if (has('code')) return `\`${text}\``
-        if (marks.length === 0) return escapeInlineText(text)
+        // Код с обратной кавычкой внутри такой записью не выразить: сохраняем его обычным текстом
+        if (has('code') && !text.includes('`')) return `\`${text}\``
+        // «!» вплотную к ссылке превратил бы её в картинку
+        const beforeLink = text.endsWith('!') && !!nodes[i + 1]?.marks?.some((m) => m.type === 'link')
+        if (marks.every((m) => m.type === 'code')) {
+          return beforeLink ? `${escapeInlineText(text.slice(0, -1))}\\!` : escapeInlineText(text)
+        }
         // Пробелы выносим за границы разметки, иначе **слово ** не распознаётся
         const [, lead, core, tail] = text.match(/^(\s*)([\s\S]*?)(\s*)$/)!
         if (!core) return text

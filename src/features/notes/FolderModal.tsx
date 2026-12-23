@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { usePick } from '../../store'
 import { Modal, PALETTE, Swatches } from '../../components/ui'
 import { EmojiPicker } from '../../components/EmojiPicker'
+import { plural } from '../../lib/plural'
 import { uid } from '../../lib/positions'
 import type { NoteFolder } from '../../data/types'
 
@@ -117,7 +118,7 @@ export function DeleteFolderModal({
   return (
     <Modal title={`Удалить папку «${folder.name}»`} onClose={onClose}>
       <p className="muted">
-        В этой папке сейчас {noteCount} {noteCount === 1 ? 'заметка' : noteCount < 5 ? 'заметки' : 'заметок'}. Что с ними сделать?
+        В этой папке сейчас {noteCount} {plural(noteCount, 'заметка', 'заметки', 'заметок')}. Что с ними сделать?
       </p>
       <div className="field">
         <label>Перенести заметки в</label>

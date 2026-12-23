@@ -87,8 +87,8 @@ export function SpotlightModal() {
     if (!open) return
     setQuery('')
     setActiveIdx(0)
-    const id = requestAnimationFrame(() => inputRef.current?.focus())
-    return () => cancelAnimationFrame(id)
+    // Сразу, без ожидания кадра: иначе первые буквы после Ctrl+K теряются
+    inputRef.current?.focus()
   }, [open])
 
   const close = () => setOpen(false)
@@ -325,7 +325,7 @@ export function SpotlightModal() {
           } else if (e.key === 'ArrowUp') {
             e.preventDefault()
             if (items.length > 0) setActiveIdx((i) => (i - 1 + items.length) % items.length)
-          } else if (e.key === 'Enter') {
+          } else if (e.key === 'Enter' && e.target === inputRef.current) {
             e.preventDefault()
             const chosen = items[activeIdx]
             if (chosen) chosen.run()

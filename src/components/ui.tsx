@@ -166,10 +166,11 @@ export function useOpenTask() {
       else p.delete('edit')
       return p
     }),
-    close: () => setParams((p) => {
+    // Обработчики событий передают сюда событие, поэтому сравнение с true
+    close: (replace?: unknown) => setParams((p) => {
       p.delete('task')
       p.delete('edit')
       return p
-    }),
+    }, { replace: replace === true }),
   }
 }

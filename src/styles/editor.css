@@ -130,6 +130,8 @@
   color: var(--text);
   padding: 4px 0;
 }
+textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family: inherit; }
+.gdd-title { overflow-wrap: anywhere; }
 .gdd-title:focus { outline: none; }
 .gdd-title::placeholder { color: var(--muted); opacity: 0.55; }
 

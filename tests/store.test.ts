@@ -245,6 +245,16 @@ test('папка с заметками: корзина, возврат и отк
   expect(s().notes.find((n) => n.id === 'n1')!.folder_id).toBe('f1')
 })
 
+test('восстановленная папка не забирает переложенные заметки', async () => {
+  s().deleteFolderMoveNotes('f1', null)
+  await wait(20)
+  s().patch('notes', 'n1', { folder_id: 'другая' })
+  await wait(20)
+  s().restoreTrash('note_folders', 'f1')
+  await wait(20)
+  expect(s().notes.find((n) => n.id === 'n1')!.folder_id).toBe('другая')
+})
+
 test('удаление колонки при ошибке полностью откатывается', async () => {
   server.mode = 'offline'
   s().deleteColumnMoveTasks('c1', 'c2')

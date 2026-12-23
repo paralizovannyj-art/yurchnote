@@ -28,6 +28,8 @@ export interface NoteFolder extends SoftDeleted {
   id: string; name: string; icon: string; color: string; position: number; created_at: string
   /** Заметки, которые вынесли из папки при удалении: вернутся вместе с ней */
   moved_note_ids?: string[]
+  /** Папка, куда их вынесли; null — остались без папки */
+  moved_to?: string | null
 }
 export interface Note extends SoftDeleted {
   id: string; title: string; content: string; icon: string; folder_id: string | null; pinned: boolean

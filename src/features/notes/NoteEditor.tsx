@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
@@ -65,7 +65,26 @@ export function NoteEditor({
   const iconBtnRef = useRef<HTMLButtonElement>(null)
   const coverFileRef = useRef<HTMLInputElement>(null)
   const coverBannerRef = useRef<HTMLDivElement>(null)
-  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
+
+  // Длинное название переносится на новые строки, а не обрезается
+  useLayoutEffect(() => {
+    const el = titleRef.current
+    if (!el) return
+    const fit = () => {
+      el.style.height = '0'
+      el.style.height = el.scrollHeight + 'px'
+    }
+    fit()
+    let width = el.clientWidth
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth === width) return
+      width = el.clientWidth
+      fit()
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [title, locked])
   const editorApiRef = useRef<RichEditorHandle | null>(null)
   const deletedRef = useRef(false)
   const latestRef = useRef({
@@ -522,12 +541,13 @@ export function NoteEditor({
                 {locked ? (
                   <h1 className="gdd-title">{title || 'Без названия'}</h1>
                 ) : (
-                  <input
+                  <textarea
                     ref={titleRef}
+                    rows={1}
                     className="gdd-title"
                     placeholder="Без названия"
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => setTitle(e.target.value.replace(/\s*\n\s*/g, ' '))}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault()
