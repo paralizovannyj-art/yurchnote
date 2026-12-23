@@ -78,7 +78,20 @@ test('архив содержит все данные и отдельные фа
   globalThis.localStorage = memoryStorage()
   const snap = await createLocalApi().loadAll()
   snap.notes.push({ ...snap.notes[0], id: 'dup', title: snap.notes[0].title.toUpperCase() }, { ...snap.notes[0], id: 'bad', title: 'a/b: "c"?' })
-  const files = unzipSync(buildArchive(snap, { tasks: [{ ...snap.tasks[0], id: 'gone', deleted_at: 'x' }] }))
+  const media = 'https://x.supabase.co/storage/v1/object/public/media/u/'
+  Object.assign(snap.notes[1], { content: `![a|w=300](${media}1.png) ![b](${media}lost.png) ![c](https://other.site/2.png)`, cover_url: media + '1.png' })
+  const loaded: string[] = []
+  const archive = await buildArchive(snap, { tasks: [{ ...snap.tasks[0], id: 'gone', deleted_at: 'x' }] }, undefined, async (url) => {
+    loaded.push(url)
+    if (url.includes('lost')) throw new Error('404')
+    return new Uint8Array([1, 2, 3])
+  })
+  const files = unzipSync(new Uint8Array(await new Blob(archive.parts as BlobPart[]).arrayBuffer()))
+  expect(loaded.sort()).toEqual([media + '1.png', media + 'lost.png'])
+  expect(archive.failed).toBe(1)
+  expect([...files['Файлы/1.png']]).toEqual([1, 2, 3])
+  const withMedia = Object.entries(files).find(([k]) => k.startsWith('Заметки/') && k.includes(snap.notes[1].title))![1]
+  expect(strFromU8(withMedia)).toContain(`![a|w=300](../../Файлы/1.png) ![b](${media}lost.png) ![c](https://other.site/2.png)`)
   const names = Object.keys(files)
   expect(names.filter((n) => n.startsWith('Заметки/'))).toHaveLength(snap.notes.length)
   expect(names.filter((n) => n.startsWith('Задачи/'))).toHaveLength(snap.tasks.length)

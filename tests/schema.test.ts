@@ -100,3 +100,16 @@ test('без входа нет доступа, чужую историю нел�
   await expect(db.exec(`select purge_trash()`)).rejects.toThrow('permission denied')
   await db.exec('set role authenticated')
 })
+
+test('старое в корзине стирается через 30 дней по часам сервера', async () => {
+  // Часы браузера отстают на год: запись всё равно хранится 30 дней
+  await db.exec(`insert into tasks (id, title, column_id) values ('${id(80)}', 'old', '${COL2}'), ('${id(81)}', 'fresh', '${COL2}'), ('${id(82)}', 'live', '${COL2}')`)
+  await db.exec(`update tasks set deleted_at = now() - interval '1 year' where id in ('${id(80)}', '${id(81)}')`)
+  await expect(db.exec('select purge_old_trash()')).rejects.toThrow('permission denied')
+  await db.exec(`reset role; alter table tasks disable trigger user;
+    update tasks set trashed_at = now() - interval '31 days' where id = '${id(80)}';
+    alter table tasks enable trigger user; select purge_old_trash();`)
+  expect(await rows(`select title from tasks where id in ('${id(80)}', '${id(81)}', '${id(82)}') order by title`)).toEqual([{ title: 'fresh' }, { title: 'live' }])
+  await db.exec(`set role authenticated; update tasks set deleted_at = null where id = '${id(81)}'`)
+  expect(await rows(`select trashed_at from tasks where id = '${id(81)}'`)).toEqual([{ trashed_at: null }])
+})

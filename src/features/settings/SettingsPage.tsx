@@ -39,19 +39,22 @@ export default function SettingsPage() {
   const { me, profiles, trash, patch, restoreTrash, removeTrash, clearTrash } = usePick('me', 'profiles', 'trash', 'patch', 'restoreTrash', 'removeTrash', 'clearTrash')
   const items = trashItems(trash)
   const [purging, setPurging] = useState<TrashItem | 'all' | null>(null)
-  const [exporting, setExporting] = useState(false)
+  const [exporting, setExporting] = useState('')
   const toast = useStore((s) => s.toast)
   const [theme, toggle] = useTheme()
 
   const exportAll = async () => {
-    setExporting(true)
+    setExporting('Собираем архив…')
     try {
       const { downloadArchive } = await import('../../lib/exportData')
-      downloadArchive()
+      const failed = await downloadArchive((done, total) => {
+        if (total > 0) setExporting(`Скачиваем файлы: ${done} из ${total}`)
+      })
+      if (failed > 0) toast(`Архив готов, но не скачались файлы: ${failed}. На них остались ссылки`, { duration: 12000 })
     } catch (err) {
       toast('Не удалось собрать архив: ' + (err as Error).message)
     }
-    setExporting(false)
+    setExporting('')
   }
   const [atmosphere, setAtmosphere] = useAtmosphere()
   const [transparency, setTransparency] = useGlassTransparency()
@@ -171,9 +174,11 @@ export default function SettingsPage() {
             </div>
             {items.length === 0 ? (
               <p className="muted" style={{ fontSize: 13 }}>
-                Удалённые задачи, заметки и папки появляются здесь. Вернуть их может любой участник команды.
+                Удалённые задачи, заметки и папки появляются здесь. Вернуть их может любой участник команды. Через 30 дней они удаляются навсегда.
               </p>
             ) : (
+              <>
+              <p className="muted" style={{ fontSize: 13 }}>Через 30 дней удалённое стирается навсегда.</p>
               <div className="trash-list">
                 {items.map((item) => {
                   const who = profiles.find((p) => p.id === item.by)?.name
@@ -194,16 +199,17 @@ export default function SettingsPage() {
                   )
                 })}
               </div>
+              </>
             )}
           </div>
 
           <div className="card-block">
             <h2>Экспорт</h2>
             <p className="muted" style={{ fontSize: 13 }}>
-              Архив с заметками и задачами в Markdown и полной копией данных в data.json. Фото, видео и звук остаются ссылками.
+              Архив с заметками и задачами в Markdown, загруженными фото, видео и звуком и полной копией данных в data.json.
             </p>
-            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={exporting} onClick={() => { void exportAll() }}>
-              <Download size={15} />{exporting ? 'Собираем архив…' : 'Скачать всё'}
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={!!exporting} onClick={() => { void exportAll() }}>
+              <Download size={15} />{exporting || 'Скачать всё'}
             </button>
           </div>
         </div>
