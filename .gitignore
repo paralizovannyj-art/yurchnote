@@ -1,5 +1,25 @@
+# Зависимости и сборка
 node_modules
 dist
-.env
-*.local
+coverage
 *.tsbuildinfo
+
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+*.local
+.claude/settings.local.json
+
+# Инструменты
+.vercel
+supabase/.temp
+supabase/.branches
+
+# Логи
+*.log
+
+# ОС
+.DS_Store
+Thumbs.db
+desktop.ini

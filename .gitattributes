@@ -1,0 +1,9 @@
+# LF в репозитории и в рабочей папке на любой ОС
+* text=auto eol=lf
+
+# Скрипты Windows требуют CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Генерируемый файл: сворачивается в диффах на GitHub
+package-lock.json linguist-generated=true
