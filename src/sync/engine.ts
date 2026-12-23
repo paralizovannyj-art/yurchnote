@@ -11,6 +11,7 @@ import {
   type Snapshot, type TableName, type Tables, type Task, type TextTable,
 } from '../data/types'
 import { applyChange } from './applyChange'
+import { createPresence } from './presence'
 import {
   empty, emptyTrash, findRow, isTextTable, PENDING_TTL, same, SERVER_FIELDS, splitTrash,
   type GetState, type Row, type SetState,
@@ -59,6 +60,8 @@ export function createEngine(set: SetState, get: GetState) {
     setUnsaved: (key, on) => setUnsaved(key, on),
     scheduleRetry: () => scheduleRetry(),
   })
+
+  const presence = createPresence((cb) => api.presence(cb), (list) => set({ presence: list }))
 
   // Новые записи уходят по одной и по порядку: комментарий не должен обогнать свою задачу
   let inserts: QueuedInsert[] = []
@@ -464,7 +467,7 @@ export function createEngine(set: SetState, get: GetState) {
   const resetSession = () => {
     persist()
     closeOutbox()
-    unsub?.(); unsub = null
+    stopListening()
     session++
     pending.clear()
     texts.clear()
@@ -487,6 +490,7 @@ export function createEngine(set: SetState, get: GetState) {
       unsub?.()
       const current = ++session
       unsub = api.subscribe(applyRemote, resetSession, () => { void resync(current) })
+      presence.start(me.id)
       if (api.mode === 'supabase') void adoptOutboxes(me)
       void importLegacyTrash(me, snap)
     } catch (err) {
@@ -536,7 +540,7 @@ export function createEngine(set: SetState, get: GetState) {
     })
   }
 
-  const stopListening = () => { unsub?.(); unsub = null }
+  const stopListening = () => { unsub?.(); unsub = null; presence.stop() }
   const enqueue = (table: TableName, id: string) => {
     inserts.push({ table, id, attempted: false, stored: null })
     void flushInserts()
@@ -544,7 +548,7 @@ export function createEngine(set: SetState, get: GetState) {
 
   return {
     apply, db, texts, saveText, localRow, isQueued, isOffline, markDirty, enqueue, flushInserts, notify, runOperation,
-    persist, persistSoon, start, stopListening, resetSession,
+    persist, persistSoon, start, stopListening, resetSession, visitNote: presence.visit,
     resync: () => { void resync(session) },
   }
 }

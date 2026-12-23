@@ -96,6 +96,10 @@ export interface ChangeEvent {
   row: { id: string } & Record<string, unknown>
 }
 
+/** Где участник сейчас. Нигде не хранится, живёт, пока открыта вкладка */
+export interface Presence { user_id: string; note_id: string | null; editing: boolean }
+export interface PresenceLink { track(p: Presence): void; leave(): void }
+
 /** Ошибка записи: по ней решаем, повторять отправку или нет */
 export class SaveError extends Error {
   constructor(message: string, readonly reason: 'offline' | 'duplicate' | 'rejected') {
@@ -121,5 +125,7 @@ export interface Api {
   noteVersions(noteId: string): Promise<NoteVersion[]>
   addNoteVersion(version: Omit<NoteVersion, 'id' | 'saved_at'>): Promise<void>
   uploadMedia(file: File): Promise<string>
+  /** Сообщает, кто какую заметку открыл */
+  presence(onChange: (list: Presence[]) => void): PresenceLink
   subscribe(cb: (e: ChangeEvent) => void, onSignOut?: () => void, onConnected?: () => void): () => void
 }

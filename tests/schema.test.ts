@@ -12,6 +12,11 @@ const PLATFORM = `
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (bucket_id text);
   create publication supabase_realtime;
+  create schema realtime; grant usage on schema realtime to anon, authenticated;
+  create table realtime.messages (id uuid default gen_random_uuid(), topic text, extension text);
+  alter table realtime.messages enable row level security;
+  grant select, insert on realtime.messages to anon, authenticated;
+  create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
 `
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const [ANN, BOB, COL1, COL2, MS1, MS2, FOLDER, FOLDER2] = [1, 2, 3, 4, 5, 6, 7, 8].map(id)
@@ -153,5 +158,21 @@ test('комментарий к заметке: пишут и удаляют т�
   expect(await rows('select 1 from notifications where note_comment_id is not null')).toHaveLength(0)
   await db.exec('set role anon')
   await expect(db.exec('select * from note_comments')).rejects.toThrow('permission denied')
+  await db.exec('set role authenticated')
+})
+
+test('присутствие видят и передают только участники и только в своём канале', async () => {
+  const join = async (topic: string, extension = 'presence') => {
+    await db.exec(`set realtime.topic = '${topic}'`)
+    await db.exec(`insert into realtime.messages (topic, extension) values ('${topic}', '${extension}')`)
+  }
+  await join('notes-presence')
+  expect(await rows('select 1 from realtime.messages')).toHaveLength(1)
+  await expect(join('other')).rejects.toThrow('row-level security')
+  expect(await rows('select 1 from realtime.messages')).toHaveLength(0)
+  await expect(join('notes-presence', 'broadcast')).rejects.toThrow('row-level security')
+  await db.exec('set role anon')
+  await expect(join('notes-presence')).rejects.toThrow('row-level security')
+  expect(await rows('select 1 from realtime.messages')).toHaveLength(0)
   await db.exec('set role authenticated')
 })

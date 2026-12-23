@@ -1,6 +1,6 @@
-import { createClient, isAuthRetryableFetchError } from '@supabase/supabase-js'
+import { createClient, isAuthRetryableFetchError, type RealtimeChannel } from '@supabase/supabase-js'
 import { resolveMediaFile } from '../lib/media'
-import { SaveError, TABLES, TEXT_FIELD, type Api, type NoteVersion, type Profile, type Snapshot, type TableName } from './types'
+import { SaveError, TABLES, TEXT_FIELD, type Api, type NoteVersion, type Presence, type Profile, type Snapshot, type TableName } from './types'
 
 const PAGE_SIZE = 1000
 
@@ -12,6 +12,7 @@ function saveError(error: { message: string; code?: string }, status: number): S
 
 export function createSupabaseApi(url: string, key: string): Api {
   const sb = createClient(url, key)
+  let presenceClosed: Promise<unknown> = Promise.resolve()
 
   async function ensureProfile(user: { id: string; email?: string; user_metadata?: Record<string, unknown> }): Promise<Profile> {
     const { data, error: loadError } = await sb.from('profiles').select('*').eq('id', user.id).maybeSingle()
@@ -137,6 +138,38 @@ export function createSupabaseApi(url: string, key: string): Api {
       })
       if (error) throw new Error(error.message)
       return sb.storage.from('media').getPublicUrl(path).data.publicUrl
+    },
+    presence(onChange) {
+      let ch: RealtimeChannel | null = null
+      let mine: Presence | null = null
+      let joined = false
+      let left = false
+      // Пока прежний канал закрывается, библиотека отдала бы его же вместо нового
+      void presenceClosed.then(() => sb.realtime.setAuth()).then(() => {
+        if (left) return
+        // Закрытый канал: без входа не видно, кто что читает
+        const room = sb.channel('notes-presence', { config: { private: true } })
+        ch = room
+        room.on('presence', { event: 'sync' }, () => {
+          if (!left) onChange(Object.values(room.presenceState<Presence & Record<string, unknown>>()).flat())
+        })
+        room.subscribe((status) => {
+          joined = status === 'SUBSCRIBED'
+          if (left) return
+          if (!joined) onChange([])
+          else if (mine) void room.track({ ...mine })
+        })
+      }).catch(() => {})
+      return {
+        track(p) {
+          mine = p
+          if (joined) void ch?.track({ ...p })
+        },
+        leave() {
+          left = true
+          if (ch) presenceClosed = sb.removeChannel(ch).catch(() => {})
+        },
+      }
     },
     subscribe(cb, onSignOut, onConnected) {
       const ch = sb.channel('planner')

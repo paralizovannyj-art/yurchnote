@@ -16,7 +16,7 @@ export const useStore = create<State>((set, get) => {
   const engine = createEngine(set, get)
   const {
     apply, db, texts, saveText, localRow, isQueued, isOffline, markDirty, enqueue, flushInserts, notify, runOperation,
-    persist, start, stopListening, resetSession, resync,
+    persist, start, stopListening, resetSession, resync, visitNote,
   } = engine
 
   const removeFolder = (folderId: string, targetFolderId: string | null, withNotes: boolean) => {
@@ -61,8 +61,10 @@ export const useStore = create<State>((set, get) => {
     unsaved: {},
     unsent: {},
     trash: emptyTrash,
+    presence: [],
     completedTasks: {},
     completedCols: {},
+    visitNote,
     async init() {
       set({ loading: true, loadError: null })
       try {

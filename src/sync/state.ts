@@ -1,5 +1,5 @@
 import {
-  SOFT_TABLES, TABLES, type Profile, type Snapshot, type SoftTable, type TableName, type Tables, type TextTable,
+  SOFT_TABLES, TABLES, type Presence, type Profile, type Snapshot, type SoftTable, type TableName, type Tables, type TextTable,
 } from '../data/types'
 
 export type Toast = {
@@ -29,11 +29,15 @@ export interface State extends Snapshot {
   toasts: Toast[]
   /** Общая корзина: удалённые записи, которых нет в основных списках */
   trash: Trash
+  /** Кто сейчас какую заметку открыл, включая свои вкладки */
+  presence: Presence[]
   completedTasks: Record<string, number>
   completedCols: Record<string, number>
   init(): Promise<void>
   signIn(email: string, password: string): Promise<void>
   signOut(): Promise<void>
+  /** Говорит остальным, какая заметка открыта; null — никакая */
+  visitNote(noteId: string | null, editing: boolean): void
   toast(text: string, opts?: ToastOptions): void
   dismissToast(id: number): void
   add<K extends TableName>(table: K, row: Tables[K]): void

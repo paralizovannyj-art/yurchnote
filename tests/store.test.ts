@@ -1,5 +1,6 @@
 import { beforeEach, expect, test, vi } from 'vitest'
 import { TABLES, TEXT_FIELD, type ChangeEvent, type TableName } from '../src/data/types'
+import { viewersOf } from '../src/sync/presence'
 import { memoryStorage } from './memoryStorage'
 
 type Row = { id: string } & Record<string, any>
@@ -11,6 +12,8 @@ const server = vi.hoisted(() => ({
   db: {} as Record<string, any[]>,
   ops: [] as string[],
   emit: null as ((e: any) => void) | null,
+  present: null as ((list: any[]) => void) | null,
+  tracked: [] as any[],
   reconnect: null as (() => void) | null,
   /** Класс из того же экземпляра модулей, что и у хранилища */
   SaveError: null as unknown as typeof import('../src/data/types').SaveError,
@@ -58,6 +61,10 @@ vi.mock('../src/data', () => {
     },
     async remove(t: TableName, id: string) { await step(); server.db[t] = server.db[t].filter((r) => r.id !== id) },
     async run(op: string) { await step(); server.ops.push(op) },
+    presence(cb: (list: any[]) => void) {
+      server.present = cb
+      return { track: (p: any) => { server.tracked.push(p) }, leave: () => { server.present = null } }
+    },
     subscribe(cb: (e: ChangeEvent) => void, _out: unknown, connected: () => void) {
       server.emit = cb
       server.reconnect = connected
@@ -95,7 +102,7 @@ let s: Awaited<ReturnType<typeof openApp>>
 beforeEach(async () => {
   vi.useFakeTimers()
   globalThis.localStorage = memoryStorage()
-  Object.assign(server, { mode: 'ok', delay: 0, ops: [], emit: null, db: Object.fromEntries(TABLES.map((t) => [t, []])) })
+  Object.assign(server, { mode: 'ok', delay: 0, ops: [], tracked: [], present: null, emit: null, db: Object.fromEntries(TABLES.map((t) => [t, []])) })
   server.db.profiles = [{ id: 'me', name: 'Аня' }, { id: 'bob', name: 'Боб' }]
   server.db.columns = [{ id: 'c1', position: 1 }, { id: 'c2', position: 2 }]
   server.db.tasks = [task('t0', { assignee_id: 'bob' })]
@@ -307,4 +314,26 @@ test('комментарий к заметке: уведомления учас�
   expect(s().note_comments.map((c) => c.id)).toEqual(['r2'])
   server.emit?.({ table: 'notes', type: 'DELETE', row: { id: 'n2' } })
   expect(s().note_comments).toEqual([])
+})
+
+test('присутствие: видно остальных в той же заметке, быстрые переходы уходят одним сообщением', async () => {
+  await wait(200)
+  server.tracked = []
+  s().visitNote('n1', false)
+  s().visitNote(null, false)
+  s().visitNote('n2', true)
+  await wait(200)
+  expect(server.tracked).toEqual([{ user_id: 'me', note_id: 'n2', editing: true }])
+
+  server.present?.([
+    { user_id: 'me', note_id: 'n2', editing: true },
+    { user_id: 'bob', note_id: 'n2', editing: false },
+    { user_id: 'bob', note_id: 'n2', editing: true },
+    { user_id: 'cat', note_id: 'n1', editing: false },
+  ])
+  expect(viewersOf(s().presence, 'n2', 'me')).toEqual([{ user_id: 'bob', editing: true }])
+
+  await s().signOut()
+  expect(server.present).toBeNull()
+  expect(s().presence).toEqual([])
 })

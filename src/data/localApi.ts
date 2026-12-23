@@ -1,5 +1,5 @@
 import { resolveMediaFile } from '../lib/media'
-import { SaveError, TEXT_FIELD, type Api, type Note, type NoteVersion, type Operations, type Profile, type Snapshot, type StageStatus, type TableName } from './types'
+import { SaveError, TEXT_FIELD, type Api, type Note, type NoteVersion, type Operations, type Presence, type Profile, type Snapshot, type StageStatus, type TableName } from './types'
 
 const DB_KEY = 'planner-demo-db-v6'
 const USER_KEY = 'planner-demo-user'
@@ -309,6 +309,27 @@ export function createLocalApi(): Api {
         return canvas.toDataURL('image/webp', 0.86)
       } catch {
         return dataUrl
+      }
+    },
+    /** Между вкладками одного браузера: можно войти в них разными участниками */
+    presence(onChange) {
+      const bus = new BroadcastChannel('planner-demo-presence')
+      const own = crypto.randomUUID()
+      const others = new Map<string, Presence>()
+      let mine: Presence | null = null
+      const say = (p: Presence | null, hello = false) => bus.postMessage({ from: own, p, hello })
+      bus.onmessage = ({ data }: MessageEvent<{ from: string; p: Presence | null; hello: boolean }>) => {
+        if (data.p) others.set(data.from, data.p)
+        else others.delete(data.from)
+        if (data.hello && mine) say(mine)
+        onChange([...others.values()])
+      }
+      const bye = () => say(null)
+      window.addEventListener('pagehide', bye)
+      say(null, true)
+      return {
+        track(p) { mine = p; say(p) },
+        leave() { window.removeEventListener('pagehide', bye); bye(); bus.close() },
       }
     },
     subscribe() { return () => {} },

@@ -24,6 +24,7 @@ import { noteMarkdown } from '../../lib/legacyMoodboard'
 import { DRAFT_ID, NoteComments } from './NoteComments'
 import { NoteHistory } from './NoteHistory'
 import { NoteToc, useNarrowToc } from './NoteToc'
+import { NoteViewers } from './NoteViewers'
 import type { Note, NoteFolder, NoteVersion } from '../../data/types'
 
 export function NoteEditor({
@@ -44,7 +45,7 @@ export function NoteEditor({
   onCreateFolderForNote: (noteId: string) => void
   onSelectNote: (noteId: string) => void
 }) {
-  const { add, patch, del, profiles, notes, note_comments, notifications, tasks, columns, me, toast } = usePick('add', 'patch', 'del', 'profiles', 'notes', 'note_comments', 'notifications', 'tasks', 'columns', 'me', 'toast')
+  const { add, patch, del, profiles, notes, note_comments, notifications, tasks, columns, me, toast, visitNote } = usePick('add', 'patch', 'del', 'profiles', 'notes', 'note_comments', 'notifications', 'tasks', 'columns', 'me', 'toast', 'visitNote')
   const { open: openTask } = useOpenTask()
   const [title, setTitle] = useState(note.title)
   const stored = useMemo(() => noteMarkdown(note.content), [note.content])
@@ -393,6 +394,11 @@ export function NoteEditor({
       .forEach((n) => patch('notifications', n.id, { read: true }))
   }, [me, commentsOpen, notifications, threads, patch])
 
+  useEffect(() => {
+    visitNote(note.id, !locked)
+    return () => visitNote(null, false)
+  }, [visitNote, note.id, locked])
+
   const cover = resolveNoteCover(coverUrl, coverY)
 
   // Где поставить курсор, когда включится правка: место в тексте или название
@@ -510,6 +516,7 @@ export function NoteEditor({
               ? 'Сохранение…'
               : locked || onBack ? '' : 'Сохранено'}
           </span>
+          <NoteViewers noteId={note.id} limit={phone ? 2 : 4} />
           {locked ? (
             <button type="button" className="btn sm" onClick={() => setLocked(false)} title="Редактировать (E или двойной клик по тексту)">
               <Pencil size={13} />Редактировать

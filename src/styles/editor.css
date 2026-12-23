@@ -201,6 +201,27 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
 .gdd-toc-item.lvl-2 { padding-left: 16px; }
 .gdd-toc-item.lvl-3 { padding-left: 24px; font-size: 11px; }
 
+/* Кто сейчас в заметке */
+.note-viewers { display: inline-flex; align-items: center; flex: none; padding: 2px; border-radius: 999px; }
+.note-viewers:hover { background: var(--hover); }
+.nv-face { display: grid; border-radius: 50%; border: 2px solid transparent; }
+.nv-face + .nv-face, .nv-more { margin-left: -6px; }
+.nv-face.editing { border-color: #30d158; }
+.nv-more {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--stroke);
+}
+.nv-row { display: flex; align-items: center; gap: 8px; padding: 5px 10px; font-size: 13px; }
+.nv-row .muted { font-size: 12px; }
+
 /* Комментарии к тексту */
 .comment-mark {
   background: color-mix(in srgb, #ffb800 20%, transparent);
