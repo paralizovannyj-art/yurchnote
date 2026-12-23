@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronLeft, ChevronRight, ExternalLink, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { mediaKindFromSrc } from '../lib/media'
 import { useEsc } from './ui'
@@ -21,9 +21,39 @@ export function openLightbox(src: string, alt?: string, gallery?: LightboxSlide[
   window.dispatchEvent(new CustomEvent<LightboxPayload>(EVENT_NAME, { detail: { slides, index } }))
 }
 
+interface Zoom {
+  scale: number
+  x: number
+  y: number
+}
+
+/** Запас за краем экрана, чтобы верх фото можно было вытянуть из-под панели */
+const PAN_MARGIN = 72
+
+function clampPan(offset: number, center: number, size: number, viewport: number) {
+  if (size <= viewport) return 0
+  const limit = (size - viewport) / 2 + PAN_MARGIN
+  const shift = center - viewport / 2
+  return Math.min(limit - shift, Math.max(-limit - shift, offset))
+}
+
+function clampZoom(img: HTMLImageElement, { scale, x, y }: Zoom): Zoom {
+  const { offsetLeft: left, offsetTop: top, offsetWidth: w, offsetHeight: h } = img
+  return {
+    scale,
+    x: clampPan(x, left + w / 2, w * scale, window.innerWidth),
+    y: clampPan(y, top + h / 2, h * scale, window.innerHeight),
+  }
+}
+
 function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose: () => void }) {
   const [index, setIndex] = useState(payload.index)
-  const [zoomed, setZoomed] = useState(false)
+  const [zoom, setZoom] = useState<Zoom | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const dragRef = useRef<{ startX: number; startY: number; from: Zoom } | null>(null)
+  const movedRef = useRef(false)
+  const zoomed = zoom !== null
   useEsc(onClose)
 
   const total = payload.slides.length
@@ -32,9 +62,41 @@ function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose
 
   const step = useCallback((dir: -1 | 1) => {
     if (total <= 1) return
-    setZoomed(false)
+    setZoom(null)
     setIndex((i) => (i + dir + total) % total)
   }, [total])
+
+  /** Приближает к точке под курсором, без точки — к центру */
+  const toggleZoom = (point?: { x: number; y: number }) => {
+    const img = imgRef.current
+    if (zoom || !img) { setZoom(null); return }
+    // Размеры из вёрстки: на них не влияет незаконченная анимация
+    const scale = Math.min(5, Math.max(2, img.naturalWidth / img.offsetWidth || 0))
+    const dx = point ? point.x - (img.offsetLeft + img.offsetWidth / 2) : 0
+    const dy = point ? point.y - (img.offsetTop + img.offsetHeight / 2) : 0
+    setZoom(clampZoom(img, { scale, x: dx * (1 - scale), y: dy * (1 - scale) }))
+  }
+
+  const onPointerDown = (e: PointerEvent<HTMLImageElement>) => {
+    movedRef.current = false
+    if (!zoom || e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = { startX: e.clientX, startY: e.clientY, from: zoom }
+  }
+  const onPointerMove = (e: PointerEvent<HTMLImageElement>) => {
+    const drag = dragRef.current
+    if (!drag) return
+    const dx = e.clientX - drag.startX
+    const dy = e.clientY - drag.startY
+    if (!movedRef.current && Math.hypot(dx, dy) < 5) return
+    movedRef.current = true
+    setDragging(true)
+    setZoom(clampZoom(e.currentTarget, { ...drag.from, x: drag.from.x + dx, y: drag.from.y + dy }))
+  }
+  const endDrag = () => {
+    dragRef.current = null
+    setDragging(false)
+  }
 
   useEffect(() => {
     if (total <= 1) return
@@ -60,8 +122,8 @@ function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose
           <button
             type="button"
             className="icon-btn sm"
-            onClick={() => setZoomed((z) => !z)}
-            title={zoomed ? 'По размеру окна' : 'Оригинальный масштаб'}
+            onClick={() => toggleZoom()}
+            title={zoomed ? 'По размеру окна' : 'Приблизить'}
           >
             {zoomed ? <ZoomOut size={16} /> : <ZoomIn size={16} />}
           </button>
@@ -106,7 +168,7 @@ function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose
       )}
 
       <div
-        className={'lightbox-stage' + (!isVideo && zoomed ? ' zoomed' : '')}
+        className="lightbox-stage"
         onMouseDown={(e) => e.target === e.currentTarget && onClose()}
       >
         {isVideo ? (
@@ -124,8 +186,18 @@ function LightboxInner({ payload, onClose }: { payload: LightboxPayload; onClose
             key={item.src}
             src={item.src}
             alt={item.alt || ''}
-            className={'lightbox-img' + (zoomed ? ' zoomed' : '')}
-            onClick={() => setZoomed((z) => !z)}
+            ref={imgRef}
+            draggable={false}
+            className={'lightbox-img' + (zoomed ? ' zoomed' : '') + (dragging ? ' dragging' : '')}
+            style={zoom ? { transform: `translate(${zoom.x}px, ${zoom.y}px) scale(${zoom.scale})` } : undefined}
+            onClick={(e) => { if (!movedRef.current) toggleZoom({ x: e.clientX, y: e.clientY }) }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onWheel={(e) => {
+              if (zoom) setZoom(clampZoom(e.currentTarget, { ...zoom, x: zoom.x - e.deltaX, y: zoom.y - e.deltaY }))
+            }}
           />
         )}
       </div>
