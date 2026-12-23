@@ -89,8 +89,8 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   )
 }
 
-export function Drawer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
-  useEsc(onClose)
+export function Drawer({ onClose, onEsc, children }: { onClose: () => void; onEsc?: () => void; children: ReactNode }) {
+  useEsc(onEsc ?? onClose)
   return (
     <div className="overlay right" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="drawer">{children}</div>

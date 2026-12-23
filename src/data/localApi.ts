@@ -1,5 +1,5 @@
 import { resolveMediaFile } from '../lib/media'
-import type { Api, Profile, Snapshot, StageStatus, TableName } from './types'
+import { TEXT_FIELD, type Api, type Profile, type Snapshot, type StageStatus, type TableName } from './types'
 
 const DB_KEY = 'planner-demo-db-v6'
 const USER_KEY = 'planner-demo-user'
@@ -142,6 +142,7 @@ export function createLocalApi(): Api {
     async loadAll() { return load() },
     async insert(table, row) {
       const db = load()
+      if ((db[table] as { id: string }[]).some((r) => r.id === row.id)) throw new Error('duplicate key value')
       ;(db[table] as unknown[]).push(row)
       save(db)
     },
@@ -151,6 +152,20 @@ export function createLocalApi(): Api {
       const i = arr.findIndex((r) => r.id === id)
       if (i >= 0) arr[i] = { ...arr[i], ...patch }
       save(db)
+    },
+    async saveText(table, id, patch, version) {
+      const db = load()
+      const arr = db[table] as { id: string; updated_at: string }[]
+      const i = arr.findIndex((r) => r.id === id && r.updated_at === version)
+      if (i < 0) return null
+      const updated_at = new Date().toISOString()
+      arr[i] = { ...arr[i], ...patch, updated_at }
+      save(db)
+      return updated_at
+    },
+    async loadText(table, id) {
+      const row = (load()[table] as { id: string; updated_at: string }[]).find((r) => r.id === id)
+      return row ? { text: String((row as unknown as Record<string, unknown>)[TEXT_FIELD[table]]), version: row.updated_at } : null
     },
     async remove(table: TableName, id) {
       const db = load()

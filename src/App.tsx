@@ -14,7 +14,7 @@ import TaskDrawer from './features/task/TaskDrawer'
 import { createTask } from './lib/tasks'
 
 export default function App() {
-  const { me, ready, loading, init } = useStore()
+  const { me, ready, loading, loadError, init, signOut } = useStore()
   const { open } = useOpenTask()
   const location = useLocation()
 
@@ -50,6 +50,18 @@ export default function App() {
       <Backdrop />
       {loading ? (
         <div className="login muted">Загрузка…</div>
+      ) : loadError ? (
+        <div className="login">
+          <div className="login-card" role="alert">
+            <h1>Не удалось загрузить данные</h1>
+            <p className="muted">Проверьте подключение к интернету и попробуйте ещё раз.</p>
+            <div className="error">{loadError}</div>
+            <div className="row-actions">
+              <button type="button" className="btn" onClick={() => { void signOut() }}>Выйти</button>
+              <button type="button" className="btn primary" onClick={() => { void init() }}>Повторить</button>
+            </div>
+          </div>
+        </div>
       ) : !me || !ready ? (
         <>
           <LoginPage />

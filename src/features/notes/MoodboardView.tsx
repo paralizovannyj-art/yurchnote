@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  DndContext, DragOverlay, PointerSensor, closestCenter,
-  useSensor, useSensors, type DragEndEvent, type DragStartEvent,
+  DndContext, DragOverlay, closestCenter,
+  type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { useDragSensors } from '../../lib/dragSensors'
 import {
   GripVertical, ImagePlus, Link2, Loader2, Maximize2, Play, Plus, Tag, Trash2, X,
 } from 'lucide-react'
@@ -212,7 +213,7 @@ export default function MoodboardView({
   const onUploadingRef = useRef(onUploadingChange)
   onUploadingRef.current = onUploadingChange
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useDragSensors()
 
   useEffect(() => {
     if (content !== lastEmittedRef.current) {

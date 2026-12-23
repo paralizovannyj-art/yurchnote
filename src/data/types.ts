@@ -52,6 +52,10 @@ export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones
 
 export type Snapshot = { [K in TableName]: Tables[K][] }
 
+/** Таблицы с длинным текстом, который могут править одновременно */
+export type TextTable = 'notes' | 'tasks'
+export const TEXT_FIELD = { notes: 'content', tasks: 'description' } as const
+
 export interface ChangeEvent {
   table: TableName
   type: 'INSERT' | 'UPDATE' | 'DELETE'
@@ -67,7 +71,10 @@ export interface Api {
   loadAll(): Promise<Snapshot>
   insert<K extends TableName>(table: K, row: Tables[K]): Promise<void>
   update<K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>): Promise<void>
+  /** Записывает текст, только если версия строки не изменилась. Возвращает новую версию или null, если строку уже изменили. */
+  saveText<K extends TextTable>(table: K, id: string, patch: Partial<Tables[K]>, version: string): Promise<string | null>
+  loadText(table: TextTable, id: string): Promise<{ text: string; version: string } | null>
   remove(table: TableName, id: string): Promise<void>
   uploadMedia(file: File): Promise<string>
-  subscribe(cb: (e: ChangeEvent) => void, onSignOut?: () => void): () => void
+  subscribe(cb: (e: ChangeEvent) => void, onSignOut?: () => void, onConnected?: () => void): () => void
 }

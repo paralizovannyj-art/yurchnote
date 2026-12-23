@@ -9,6 +9,7 @@ import { requestOpenNote } from '../lib/notesNav'
 import { isMoodboardContent } from '../lib/moodboard'
 import { uid } from '../lib/positions'
 import { mediaKindFromSrc } from '../lib/media'
+import { nextFence } from '../lib/markdownText'
 import { openLightbox } from './ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from './MediaPlayers'
 import {
@@ -83,14 +84,9 @@ function preprocessMarkdown(md: string, lineOffset = 0): string {
   let fence: string | null = null
   return lines
     .map((line, idx) => {
-      const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
-      if (fenceMatch) {
-        const marker = fenceMatch[1][0]
-        if (!fence) fence = marker
-        else if (fence === marker) fence = null
-        return line
-      }
-      if (fence) return line
+      const wasInFence = fence !== null
+      fence = nextFence(fence, line)
+      if (wasInFence || fence) return line
       let out = line
       const cbMatch = out.match(TASK_LINE_RE)
       if (cbMatch) {
@@ -124,11 +120,9 @@ function splitMarkdownSegments(md: string): Segment[] {
 
   while (i < lines.length) {
     const line = lines[i]
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0]
-      if (!fence) fence = marker
-      else if (fence === marker) fence = null
+    const wasInFence = fence !== null
+    fence = nextFence(fence, line)
+    if (wasInFence || fence) {
       if (buf.length === 0) bufStart = i
       buf.push(line)
       i++
@@ -145,9 +139,14 @@ function splitMarkdownSegments(md: string): Segment[] {
         const bodyStartLine = i + 1
         const inner: string[] = []
         let depth = 1
+        let innerFence: string | null = null
         i++
         while (i < lines.length && depth > 0) {
-          if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
+          const innerWas = innerFence !== null
+          innerFence = nextFence(innerFence, lines[i])
+          if (innerWas || innerFence) {
+            inner.push(lines[i])
+          } else if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
             depth++
             inner.push(lines[i])
           } else if (/^\s*:::\s*$/.test(lines[i])) {

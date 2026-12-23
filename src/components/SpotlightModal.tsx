@@ -11,6 +11,7 @@ import { requestOpenNote } from '../lib/notesNav'
 import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } from '../lib/moodboard'
 import { uid } from '../lib/positions'
 import { useTheme } from '../lib/theme'
+import { unescapeMarkdown } from '../lib/markdownText'
 
 export const OPEN_SPOTLIGHT_EVENT = 'yurchnote-open-spotlight'
 
@@ -23,7 +24,7 @@ export function toggleSpotlight() {
 }
 
 function stripMarkdown(md: string): string {
-  return md
+  return unescapeMarkdown(md
     .replace(/!\[[^\]]*\]\([^)]+\)/g, ' ')
     .replace(/\[\[note:[^|\]]+\|([^\]]+)\]\]/gi, '$1')
     .replace(/\[\[note:([^\]]+)\]\]/gi, '$1')
@@ -31,7 +32,7 @@ function stripMarkdown(md: string): string {
     .replace(/^\s*:::toggle(?:-closed)?\s*/gim, '')
     .replace(/^\s*:::\s*$/gm, '')
     .replace(/^>\s*\[!\w+\]\s*/gim, '')
-    .replace(/[`#>*_~|]+/g, ' ')
+    .replace(/(?<!\\)[`#>*_~|]+/g, ' '))
     .replace(/\s+/g, ' ')
     .trim()
 }

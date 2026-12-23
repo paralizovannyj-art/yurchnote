@@ -1,6 +1,8 @@
 import { createClient } from '@supabase/supabase-js'
 import { resolveMediaFile } from '../lib/media'
-import { TABLES, type Api, type Profile, type Snapshot, type TableName } from './types'
+import { TABLES, TEXT_FIELD, type Api, type Profile, type Snapshot, type TableName } from './types'
+
+const PAGE_SIZE = 1000
 
 export function createSupabaseApi(url: string, key: string): Api {
   const sb = createClient(url, key)
@@ -31,6 +33,20 @@ export function createSupabaseApi(url: string, key: string): Api {
     return 'Ошибка входа: ' + (err.message || code || 'неизвестная ошибка')
   }
 
+  // Supabase отдаёт не больше 1000 строк за запрос: большие таблицы читаем частями
+  async function loadTable(table: TableName): Promise<unknown[]> {
+    const first = await sb.from(table).select('*').limit(PAGE_SIZE)
+    if (first.error) throw new Error(first.error.message)
+    if (first.data.length < PAGE_SIZE) return first.data
+    const rows: unknown[] = []
+    for (;;) {
+      const page = await sb.from(table).select('*').order('id').range(rows.length, rows.length + PAGE_SIZE - 1)
+      if (page.error) throw new Error(page.error.message)
+      rows.push(...page.data)
+      if (page.data.length < PAGE_SIZE) return rows
+    }
+  }
+
   return {
     mode: 'supabase',
     async getSession() {
@@ -48,12 +64,8 @@ export function createSupabaseApi(url: string, key: string): Api {
     },
     demoUsers: () => [],
     async loadAll() {
-      const res = await Promise.all(TABLES.map((t) => sb.from(t).select('*')))
-      const snap: Record<string, unknown[]> = {}
-      res.forEach((r, i) => {
-        if (r.error) throw new Error(r.error.message)
-        snap[TABLES[i]] = r.data ?? []
-      })
+      const res = await Promise.all(TABLES.map(loadTable))
+      const snap = Object.fromEntries(TABLES.map((t, i) => [t, res[i]]))
       return snap as unknown as Snapshot
     },
     async insert(table, row) {
@@ -63,6 +75,20 @@ export function createSupabaseApi(url: string, key: string): Api {
     async update(table, id, patch) {
       const { error } = await sb.from(table).update(patch as never).eq('id', id)
       if (error) throw new Error(error.message)
+    },
+    async saveText(table, id, patch, version) {
+      const { data, error } = await sb.from(table)
+        .update({ ...patch, updated_at: new Date().toISOString() } as never)
+        .eq('id', id)
+        .eq('updated_at', version)
+        .select('updated_at')
+      if (error) throw new Error(error.message)
+      return (data as { updated_at: string }[])[0]?.updated_at ?? null
+    },
+    async loadText(table, id) {
+      const { data, error } = await sb.from(table).select('*').eq('id', id).maybeSingle()
+      if (error) throw new Error(error.message)
+      return data ? { text: data[TEXT_FIELD[table]], version: data.updated_at } : null
     },
     async remove(table, id) {
       const { error } = await sb.from(table).delete().eq('id', id)
@@ -88,7 +114,7 @@ export function createSupabaseApi(url: string, key: string): Api {
       if (error) throw new Error(error.message)
       return sb.storage.from('media').getPublicUrl(path).data.publicUrl
     },
-    subscribe(cb, onSignOut) {
+    subscribe(cb, onSignOut, onConnected) {
       const ch = sb.channel('planner')
       for (const table of TABLES) {
         ch.on('postgres_changes', { event: '*', schema: 'public', table }, (payload) => {
@@ -97,7 +123,8 @@ export function createSupabaseApi(url: string, key: string): Api {
           if (row?.id) cb({ table: table as TableName, type, row })
         })
       }
-      ch.subscribe()
+      // Срабатывает и при первом подключении, и после каждого восстановления связи
+      ch.subscribe((status) => { if (status === 'SUBSCRIBED') onConnected?.() })
       const { data: authSub } = sb.auth.onAuthStateChange((event, session) => {
         if (event === 'TOKEN_REFRESHED' && session?.access_token) {
           sb.realtime.setAuth(session.access_token)

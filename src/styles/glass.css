@@ -1151,7 +1151,7 @@ body {
   .workspace { padding: 8px 10px 10px; gap: 10px; }
   .route-panel { border-radius: var(--r2); padding: 10px 12px; }
   .stage-node { width: 214px; }
-  .avatar-pill span { display: none; }
+  .avatar-pill span:not(.avatar) { display: none; }
   .avatar-pill { padding: 2px; }
   .notes-list-wrap { width: 100%; max-height: 220px; }
 }
@@ -1266,7 +1266,7 @@ body {
   color: var(--text);
   opacity: 1;
 }
-.note-item { touch-action: none; }
+.note-item { touch-action: manipulation; -webkit-touch-callout: none; }
 .note-grip {
   display: grid;
   place-items: center;

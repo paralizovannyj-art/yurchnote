@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  DndContext, DragOverlay, PointerSensor, closestCenter, closestCorners, pointerWithin,
-  useSensor, useSensors, useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
+  DndContext, DragOverlay, closestCenter, closestCorners, pointerWithin,
+  useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { useDragSensors } from '../../lib/dragSensors'
+import { unescapeMarkdown } from '../../lib/markdownText'
 import {
   ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, Diamond,
   Eye, EyeOff, GripVertical, Image, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2, X,
@@ -512,7 +514,7 @@ export default function BoardPage() {
   const [dragId, setDragId] = useState<string | null>(null)
   const [overColId, setOverColId] = useState<string | null>(null)
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useDragSensors()
   const cols = useMemo(() => [...columns].sort(byPos), [columns])
   const stages = useMemo(() => [...milestones].sort(byPos), [milestones])
 
@@ -668,7 +670,7 @@ export default function BoardPage() {
     return tasks.filter((t) => {
       if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
       if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
-      if (query && !(t.title + ' ' + t.description).toLowerCase().includes(query)) return false
+      if (query && !(t.title + ' ' + unescapeMarkdown(t.description)).toLowerCase().includes(query)) return false
       if (assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
       if (priority && t.priority !== priority) return false
       if (labelFilter && !t.label_ids.includes(labelFilter)) return false

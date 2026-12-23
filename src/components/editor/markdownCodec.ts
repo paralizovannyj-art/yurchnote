@@ -1,5 +1,8 @@
 import type { JSONContent } from '@tiptap/react'
 import { mediaKindFromSrc } from '../../lib/media'
+import {
+  escapeInlineText, escapeLineStarts, nextFence, protectEscapes, restoreEscapes, restoreRaw,
+} from '../../lib/markdownText'
 
 export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
 
@@ -98,16 +101,17 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
   const pushText = (t: string, extra?: MarkSpec[]) => {
     if (!t) return
     const marks = extra ? [...activeMarks, ...extra] : activeMarks
-    if (marks.length > 0) out.push({ type: 'text', text: t, marks })
-    else out.push({ type: 'text', text: t })
+    const plain = extra?.some((m) => m.type === 'code') ? restoreRaw(t) : restoreEscapes(t)
+    if (marks.length > 0) out.push({ type: 'text', text: plain, marks })
+    else out.push({ type: 'text', text: plain })
   }
 
-  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\n]+?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\))/gu
+  const tokenRe = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\))/gu
   let match: RegExpExecArray | null
   while ((match = tokenRe.exec(text)) !== null) {
     if (match.index > i) pushText(text.slice(i, match.index))
     if (match[2] !== undefined) {
-      const raw = match[2].trim()
+      const raw = restoreRaw(match[2]).trim()
       if (/^note:/i.test(raw)) {
         const rest = raw.slice(5).trim()
         const pipeIdx = rest.indexOf('|')
@@ -130,7 +134,7 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
     } else if (match[8] !== undefined) {
       out.push(...parseInlineSegment(match[8], [...activeMarks, { type: 'italic' }]))
     } else if (match[9] !== undefined && match[10] !== undefined) {
-      out.push(...parseInlineSegment(match[9], [...activeMarks, { type: 'link', attrs: { href: match[10] } }]))
+      out.push(...parseInlineSegment(match[9], [...activeMarks, { type: 'link', attrs: { href: restoreRaw(match[10]) } }]))
     }
     i = match.index + match[0].length
   }
@@ -139,7 +143,7 @@ function parseInlineSegment(text: string, activeMarks: MarkSpec[] = []): JSONCon
 }
 
 function parseInline(text: string): JSONContent[] {
-  const lines = text.split('\n')
+  const lines = protectEscapes(text).split('\n')
   const out: JSONContent[] = []
   lines.forEach((line, idx) => {
     if (idx > 0) out.push({ type: 'hardBreak' })
@@ -173,6 +177,95 @@ function pushParagraphWithImages(blocks: JSONContent[], rawText: string) {
   }
 }
 
+const LIST_LINE_RE = /^(\s*)([-*+]|\d+[.)])(?:(\s+)(.*))?$/
+const HR_RE = /^\s*(?:---|\*\*\*|___)\s*$/
+
+type ListKind = 'task' | 'bullet' | 'ordered'
+
+function parseListLine(line: string) {
+  if (HR_RE.test(line)) return null
+  const m = line.match(LIST_LINE_RE)
+  if (!m) return null
+  const indent = m[1].length
+  const rest = m[4] ?? ''
+  if (/^\d/.test(m[2])) {
+    return { kind: 'ordered' as ListKind, indent, width: indent + m[2].length + 1, body: rest, checked: false, num: parseInt(m[2], 10) }
+  }
+  const task = rest.match(/^\[([ xX])\](?:\s+(.*))?$/)
+  return {
+    kind: (task ? 'task' : 'bullet') as ListKind,
+    indent,
+    width: indent + 2,
+    body: task ? task[2] ?? '' : rest,
+    checked: task?.[1].toLowerCase() === 'x',
+    num: 1,
+  }
+}
+
+const indentOf = (line: string) => line.length - line.trimStart().length
+
+function startsBlock(lines: string[], i: number): boolean {
+  const line = lines[i]
+  return (
+    /^\s*```/.test(line) ||
+    /^\s*:::/.test(line) ||
+    HR_RE.test(line) ||
+    /^#{1,3}\s+/.test(line) ||
+    /^\s*>\s?/.test(line) ||
+    /^\s*(?:[-*+]|\d+[.)])\s+/.test(line) ||
+    (i + 1 < lines.length && isMarkdownTableRow(line) && isMarkdownTableDivider(lines[i + 1]))
+  )
+}
+
+/** Разбирает список с учётом отступов: вложенные списки, абзацы и переносы остаются внутри пункта. */
+function parseList(lines: string[], from: number): { node: JSONContent; next: number } {
+  const first = parseListLine(lines[from])!
+  const items: JSONContent[] = []
+  let i = from
+  while (i < lines.length) {
+    const head = parseListLine(lines[i])
+    if (!head || head.kind !== first.kind || head.indent > first.indent + 1) break
+    i++
+    const text = [head.body]
+    const inner: string[] = []
+    let inText = true
+    let fence: string | null = null
+    while (i < lines.length) {
+      const line = lines[i]
+      if (!line.trim()) {
+        let k = i + 1
+        while (k < lines.length && !lines[k].trim()) k++
+        if (k >= lines.length || indentOf(lines[k]) < head.indent + 2) break
+        inText = false
+        inner.push('')
+        i++
+        continue
+      }
+      const indented = indentOf(line) >= head.indent + 2
+      if (inText && !parseListLine(line) && !startsBlock(lines, i)) {
+        text.push(line.trimStart())
+        i++
+        continue
+      }
+      if (!indented && !fence) break
+      inText = false
+      const dedented = line.slice(Math.min(head.width, indentOf(line)))
+      fence = nextFence(fence, dedented)
+      inner.push(dedented)
+      i++
+    }
+    const children = inner.some((l) => l.trim()) ? markdownToDoc(inner.join('\n')).content ?? [] : []
+    const content = [makeParagraph(text.join('\n')), ...children]
+    items.push(
+      head.kind === 'task'
+        ? { type: 'taskItem', attrs: { checked: head.checked }, content }
+        : { type: 'listItem', content },
+    )
+  }
+  if (first.kind === 'ordered') return { node: { type: 'orderedList', attrs: { start: first.num }, content: items }, next: i }
+  return { node: { type: first.kind === 'task' ? 'taskList' : 'bulletList', content: items }, next: i }
+}
+
 export function markdownToDoc(md: string): JSONContent {
   if (!md || !md.trim()) {
     return { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -192,12 +285,13 @@ export function markdownToDoc(md: string): JSONContent {
     }
 
     // Fenced code block
-    const fence = line.match(/^\s*```(\w*)\s*$/)
+    const fence = line.match(/^\s*(`{3,})\s*([^\s`]*)\s*$/)
     if (fence) {
-      const lang = fence[1] || null
+      const lang = fence[2] || null
+      const closeRe = new RegExp(`^\\s*\`{${fence[1].length},}\\s*$`)
       const codeLines: string[] = []
       i++
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !closeRe.test(lines[i])) {
         codeLines.push(lines[i])
         i++
       }
@@ -205,7 +299,7 @@ export function markdownToDoc(md: string): JSONContent {
       blocks.push({
         type: 'codeBlock',
         attrs: lang ? { language: lang } : {},
-        content: codeLines.length ? [{ type: 'text', text: codeLines.join('\n') }] : [],
+        content: codeLines.join('\n') ? [{ type: 'text', text: codeLines.join('\n') }] : [],
       })
       continue
     }
@@ -217,9 +311,14 @@ export function markdownToDoc(md: string): JSONContent {
       const summary = (toggleOpen[2] ?? '').trim() || 'Спойлер'
       const innerLines: string[] = []
       let depth = 1
+      let innerFence: string | null = null
       i++
       while (i < lines.length && depth > 0) {
-        if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
+        const wasInFence = innerFence !== null
+        innerFence = nextFence(innerFence, lines[i])
+        if (wasInFence || innerFence) {
+          innerLines.push(lines[i])
+        } else if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
           depth++
           innerLines.push(lines[i])
         } else if (/^\s*:::\s*$/.test(lines[i])) {
@@ -299,70 +398,23 @@ export function markdownToDoc(md: string): JSONContent {
         })
         continue
       }
-      const qBlocks: JSONContent[] = []
-      quoteLines.forEach((ql) => {
-        if (ql.trim()) qBlocks.push(makeParagraph(ql))
-      })
+      const qBlocks = markdownToDoc(quoteLines.join('\n')).content ?? []
       blocks.push({ type: 'blockquote', content: qBlocks.length ? qBlocks : [{ type: 'paragraph' }] })
       continue
     }
 
-    // Task list (- [ ] or - [x])
-    if (/^\s*[-*+]\s+\[[ xX]\]\s*/.test(line)) {
-      const items: JSONContent[] = []
-      while (i < lines.length && /^\s*[-*+]\s+\[[ xX]\]\s*/.test(lines[i])) {
-        const m = lines[i].match(/^\s*[-*+]\s+\[([ xX])\]\s*(.*)$/)!
-        const checked = m[1].toLowerCase() === 'x'
-        items.push({
-          type: 'taskItem',
-          attrs: { checked },
-          content: [makeParagraph(m[2])],
-        })
-        i++
-      }
-      blocks.push({ type: 'taskList', content: items })
-      continue
-    }
-
-    // Bullet list
-    if (/^\s*[-*+]\s+/.test(line)) {
-      const items: JSONContent[] = []
-      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i]) && !/^\s*[-*+]\s+\[[ xX]\]/.test(lines[i])) {
-        const body = lines[i].replace(/^\s*[-*+]\s+/, '')
-        items.push({ type: 'listItem', content: [makeParagraph(body)] })
-        i++
-      }
-      blocks.push({ type: 'bulletList', content: items })
-      continue
-    }
-
-    // Ordered list
-    if (/^\s*\d+\.\s+/.test(line)) {
-      const items: JSONContent[] = []
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-        const body = lines[i].replace(/^\s*\d+\.\s+/, '')
-        items.push({ type: 'listItem', content: [makeParagraph(body)] })
-        i++
-      }
-      blocks.push({ type: 'orderedList', content: items })
+    // Списки: маркированный, нумерованный и чек-лист
+    if (parseListLine(line)) {
+      const { node, next } = parseList(lines, i)
+      blocks.push(node)
+      i = next
       continue
     }
 
     // Paragraph (may contain inline images)
     const paraLines: string[] = [line]
     i++
-    while (
-      i < lines.length &&
-      lines[i].trim() &&
-      !/^\s*```/.test(lines[i]) &&
-      !/^\s*:::/.test(lines[i]) &&
-      !(i + 1 < lines.length && isMarkdownTableRow(lines[i]) && isMarkdownTableDivider(lines[i + 1])) &&
-      !/^\s*(?:---|\*\*\*|___)\s*$/.test(lines[i]) &&
-      !/^#{1,3}\s+/.test(lines[i]) &&
-      !/^\s*>\s?/.test(lines[i]) &&
-      !/^\s*[-*+]\s+/.test(lines[i]) &&
-      !/^\s*\d+\.\s+/.test(lines[i])
-    ) {
+    while (i < lines.length && lines[i].trim() && !startsBlock(lines, i)) {
       paraLines.push(lines[i])
       i++
     }
@@ -370,6 +422,27 @@ export function markdownToDoc(md: string): JSONContent {
   }
 
   return { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }
+}
+
+function encodeUrl(url: string): string {
+  return url.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\s/g, '%20')
+}
+
+function serializeParagraph(node: JSONContent): string {
+  return escapeLineStarts(serializeInline(node.content))
+}
+
+function serializeListItem(marker: string, item: JSONContent): string {
+  const pad = ' '.repeat(/^\d/.test(marker) ? marker.length : 2)
+  const body = (item.content ?? [])
+    .map((child, i) => {
+      if (i === 0 && child.type === 'paragraph') return serializeParagraph(child).replace(/^\[([ xX])\](?=\s|$)/, '\\[$1]')
+      const text = serializeBlock(child)
+      if (!text) return ''
+      return (/List$/.test(child.type ?? '') ? '\n' : '\n\n') + text
+    })
+    .join('')
+  return marker + body.split('\n').map((l, i) => (i === 0 || !l ? l : pad + l)).join('\n')
 }
 
 function serializeInline(nodes?: JSONContent[]): string {
@@ -383,23 +456,29 @@ function serializeInline(nodes?: JSONContent[]): string {
       }
       if (node.type === 'noteRef') {
         const noteId = String(node.attrs?.noteId ?? '').trim()
-        const title = String(node.attrs?.title ?? '').trim()
+        const title = String(node.attrs?.title ?? '').replace(/\[/g, '(').replace(/\]/g, ')').trim()
         if (noteId && title) return `[[note:${noteId}|${title}]]`
         if (title) return `[[note:${title}]]`
         if (noteId) return `[[note:${noteId}|Заметка]]`
         return ''
       }
       if (node.type === 'text') {
-        let out = node.text ?? ''
         const marks = node.marks ?? []
-        for (const m of marks) {
-          if (m.type === 'code') out = `\`${out}\``
-          else if (m.type === 'bold') out = `**${out}**`
-          else if (m.type === 'italic') out = `*${out}*`
-          else if (m.type === 'strike') out = `~~${out}~~`
-          else if (m.type === 'link' && m.attrs?.href) out = `[${out}](${m.attrs.href})`
-        }
-        return out
+        const has = (type: string) => marks.some((m) => m.type === type)
+        const text = node.text ?? ''
+        if (has('code')) return `\`${text}\``
+        if (marks.length === 0) return escapeInlineText(text)
+        // Пробелы выносим за границы разметки, иначе **слово ** не распознаётся
+        const [, lead, core, tail] = text.match(/^(\s*)([\s\S]*?)(\s*)$/)!
+        if (!core) return text
+        const link = marks.find((m) => m.type === 'link' && m.attrs?.href)
+        let out = escapeInlineText(core)
+        if (link) out = out.replace(/\]/g, '\\]')
+        if (has('italic')) out = `*${out}*`
+        if (has('bold')) out = `**${out}**`
+        if (has('strike')) out = `~~${out}~~`
+        if (link) out = `[${out}](${encodeUrl(String(link.attrs!.href))})`
+        return lead + out + tail
       }
       return ''
     })
@@ -409,10 +488,11 @@ function serializeInline(nodes?: JSONContent[]): string {
 function serializeBlock(node: JSONContent): string {
   switch (node.type) {
     case 'paragraph':
-      return serializeInline(node.content)
+      return serializeParagraph(node)
     case 'heading': {
       const level = Number(node.attrs?.level ?? 1)
-      return `${'#'.repeat(Math.min(3, Math.max(1, level)))} ${serializeInline(node.content)}`
+      const text = serializeInline(node.content).replace(/\n/g, ' ').trim()
+      return text ? `${'#'.repeat(Math.min(3, Math.max(1, level)))} ${text}` : ''
     }
     case 'docImage': {
       if (node.attrs?.uploading) return ''
@@ -421,7 +501,7 @@ function serializeBlock(node: JSONContent): string {
       const alt = String(node.attrs?.alt ?? 'скриншот').replace(/[[\]()]/g, '')
       const w = node.attrs?.width ? Math.round(Number(node.attrs.width)) : null
       const altWithW = w && w > 0 ? `${alt}|w=${w}` : alt
-      return `![${altWithW}](${src})`
+      return `![${altWithW}](${encodeUrl(src)})`
     }
     case 'docVideo': {
       if (node.attrs?.uploading) return ''
@@ -430,14 +510,14 @@ function serializeBlock(node: JSONContent): string {
       const alt = String(node.attrs?.alt ?? 'клип').replace(/[[\]()]/g, '')
       const w = node.attrs?.width ? Math.round(Number(node.attrs.width)) : null
       const altWithW = w && w > 0 ? `${alt}|w=${w}` : alt
-      return `![${altWithW}](${src})`
+      return `![${altWithW}](${encodeUrl(src)})`
     }
     case 'docAudio': {
       if (node.attrs?.uploading) return ''
       const src = String(node.attrs?.src ?? '')
       if (!src || src.startsWith('blob:')) return ''
       const alt = String(node.attrs?.alt ?? 'звук').replace(/[[\]()]/g, '')
-      return `![${alt}](${src})`
+      return `![${alt}](${encodeUrl(src)})`
     }
     case 'docTable': {
       const rawHeaders = Array.isArray(node.attrs?.headers) ? (node.attrs.headers as unknown[]).map(String) : ['Параметр', 'Значение']
@@ -468,29 +548,26 @@ function serializeBlock(node: JSONContent): string {
       return `:::${tag} ${summary}\n${body}\n:::`
     }
     case 'bulletList':
-      return (node.content ?? [])
-        .map((li) => `- ${(li.content ?? []).map(serializeBlock).join('\n  ')}`)
-        .join('\n')
-    case 'orderedList':
-      return (node.content ?? [])
-        .map((li, idx) => `${idx + 1}. ${(li.content ?? []).map(serializeBlock).join('\n   ')}`)
-        .join('\n')
+      return (node.content ?? []).map((li) => serializeListItem('- ', li)).join('\n')
+    case 'orderedList': {
+      const start = Number(node.attrs?.start ?? 1) || 1
+      return (node.content ?? []).map((li, idx) => serializeListItem(`${start + idx}. `, li)).join('\n')
+    }
     case 'taskList':
       return (node.content ?? [])
-        .map((ti) => {
-          const mark = ti.attrs?.checked ? 'x' : ' '
-          const body = (ti.content ?? []).map(serializeBlock).join('\n  ')
-          return `- [${mark}] ${body}`
-        })
+        .map((ti) => serializeListItem(`- [${ti.attrs?.checked ? 'x' : ' '}] `, ti))
         .join('\n')
     case 'blockquote':
-      return (node.content ?? [])
-        .map((child) => serializeBlock(child).split('\n').map((l) => `> ${l}`).join('\n'))
-        .join('\n>\n')
+      return docToMarkdown({ type: 'doc', content: node.content ?? [] })
+        .split('\n')
+        .map((l) => (l ? `> ${l}` : '>'))
+        .join('\n')
     case 'codeBlock': {
       const lang = node.attrs?.language ? String(node.attrs.language) : ''
       const code = (node.content ?? []).map((n) => n.text ?? '').join('')
-      return `\`\`\`${lang}\n${code}\n\`\`\``
+      const longest = Math.max(2, ...(code.match(/`{3,}/g) ?? []).map((m) => m.length))
+      const fence = '`'.repeat(longest + 1)
+      return `${fence}${lang}\n${code}\n${fence}`
     }
     case 'horizontalRule':
       return '---'

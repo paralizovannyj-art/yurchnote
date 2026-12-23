@@ -1,9 +1,11 @@
 import { create } from 'zustand'
 import { api } from './data'
 import { mediaKindFromSrc } from './lib/media'
+import { mergeText } from './lib/merge'
 import { uid } from './lib/positions'
 import {
   TABLES,
+  TEXT_FIELD,
   type ChangeEvent,
   type Comment,
   type Note,
@@ -16,6 +18,7 @@ import {
   type TableName,
   type Tables,
   type Task,
+  type TextTable,
 } from './data/types'
 
 export type Toast = {
@@ -62,11 +65,18 @@ export type TrashEntry =
     }
 
 const TRASH_KEY = 'yurchnote-trash-v1'
+const trashKey = (userId: string) => `${TRASH_KEY}:${userId}`
 const MAX_TRASH = 20
 
-function loadTrash(): TrashEntry[] {
+function loadTrash(userId: string): TrashEntry[] {
   try {
-    const raw = localStorage.getItem(TRASH_KEY)
+    // Раньше корзина была общей для всех: отдаём её первому вошедшему
+    const legacy = localStorage.getItem(TRASH_KEY)
+    if (legacy !== null) {
+      if (localStorage.getItem(trashKey(userId)) === null) localStorage.setItem(trashKey(userId), legacy)
+      localStorage.removeItem(TRASH_KEY)
+    }
+    const raw = localStorage.getItem(trashKey(userId))
     if (!raw) return []
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? (parsed as TrashEntry[]).slice(0, MAX_TRASH) : []
@@ -75,9 +85,10 @@ function loadTrash(): TrashEntry[] {
   }
 }
 
-function saveTrash(items: TrashEntry[]) {
+function saveTrash(userId: string | undefined, items: TrashEntry[]) {
+  if (!userId) return
   try {
-    localStorage.setItem(TRASH_KEY, JSON.stringify(items.slice(0, MAX_TRASH)))
+    localStorage.setItem(trashKey(userId), JSON.stringify(items.slice(0, MAX_TRASH)))
   } catch {
     // ignore storage quota errors
   }
@@ -87,6 +98,9 @@ interface State extends Snapshot {
   me: Profile | null
   ready: boolean
   loading: boolean
+  loadError: string | null
+  /** Тексты, которые не удалось записать: ключ «таблица:id» */
+  unsaved: Record<string, true>
   toasts: Toast[]
   trash: TrashEntry[]
   completedTasks: Record<string, number>
@@ -123,7 +137,316 @@ function commentPreview(raw: string): string {
   return cleaned.length > 140 ? cleaned.slice(0, 140).trimEnd() + '…' : cleaned
 }
 
+const isTextTable = (t: TableName): t is TextTable => t === 'notes' || t === 'tasks'
+const RETRY_DELAY = 8000
+const PENDING_TTL = 15000
+const MAX_SAVE_ATTEMPTS = 8
+const UNKNOWN_VERSION = '1970-01-01T00:00:00Z'
+// Эти поля сервер возвращает в другом виде, сравнивать их бесполезно
+const SERVER_FIELDS = new Set(['id', 'updated_at', 'created_at'])
+// База, Realtime и браузер пишут одно и то же время по-разному
+const normVersion = (v: string) => v.replace(' ', 'T').replace(/(\.\d*?)0+(?=\D|$)/, '$1').replace(/\.(?=\D|$)/, '').replace(/(Z|\+00(:?00)?)$/, '')
+
+/** Что известно о тексте в базе: последняя виденная версия и события, которые ещё не учтены */
+type TextSync = {
+  text: string
+  version: string
+  /** Отправленный текст без ответа: если он нашёлся в базе, это наша же запись */
+  sent: string | null
+  busy: boolean
+  /** Версия, до прихода которой все события заведомо устаревшие */
+  waitFor: string | null
+  skipped: boolean
+  seen: string[]
+  queue: { text?: string; version: string }[]
+}
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
+
 export const useStore = create<State>((set, get) => {
+  let session = 0
+  let inFlight = 0
+  let changeSeq = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  // Отправленные значения, эхо которых ещё не пришло: более старые события не должны их перетереть
+  const pending = new Map<string, Map<string, { value: unknown; at: number }>>()
+
+  // Тексты заметок и описаний сохраняются отдельно: со сверкой версии и слиянием чужих правок
+  const texts = new Map<string, TextSync>()
+  type TextRow = { id: string; updated_at: string } & Record<string, unknown>
+
+  const newSync = (text: string, version: string): TextSync =>
+    ({ text, version, sent: null, busy: false, waitFor: null, skipped: false, seen: [], queue: [] })
+
+  const rememberText = (table: TextTable, row: TextRow) => {
+    texts.set(table + ':' + row.id, newSync(String(row[TEXT_FIELD[table]] ?? ''), row.updated_at))
+  }
+
+  const currentText = (table: TextTable, id: string): string | undefined => {
+    const row = (get()[table] as { id: string }[]).find((r) => r.id === id) as Record<string, unknown> | undefined
+    return row && String(row[TEXT_FIELD[table]] ?? '')
+  }
+
+  const splitKey = (key: string) => key.split(':') as [TextTable, string]
+
+  /** Вливает текст из базы в наш. При конфликте оставляет наш и предлагает взять чужой. */
+  const mergeRemote = (key: string, st: TextSync, mine: string, remote: string): string => {
+    if (remote === st.sent) return mine
+    const merged = mergeText(st.text, mine, remote)
+    if (merged !== null) return merged
+    const [table, id] = splitKey(key)
+    get().toast('Этот текст одновременно изменил другой участник. Ваш вариант сохранён', {
+      actionLabel: 'Взять чужой',
+      duration: 12000,
+      onAction: () => get().patch(table, id, { [TEXT_FIELD[table]]: remote } as never),
+    })
+    return mine
+  }
+
+  const takeRemote = (key: string, st: TextSync, text: string, version: string) => {
+    const [table, id] = splitKey(key)
+    const mine = currentText(table, id)
+    if (mine !== undefined) {
+      const next = mergeRemote(key, st, mine, text)
+      if (next !== mine) apply({ table, type: 'UPDATE', row: { id, [TEXT_FIELD[table]]: next } })
+    }
+    st.text = text
+    st.version = version
+    st.sent = null
+  }
+
+  /** Версия получена ответом на запрос: события до неё устарели, их пропускаем. */
+  const syncEvents = (key: string, st: TextSync) => {
+    const v = normVersion(st.version)
+    const at = st.queue.map((e) => normVersion(e.version)).lastIndexOf(v)
+    st.waitFor = null
+    st.skipped = false
+    if (at >= 0) st.queue.splice(0, at + 1)
+    else if (!st.seen.includes(v) && api.mode === 'supabase') {
+      st.queue = []
+      st.waitFor = v
+      setTimeout(() => {
+        if (texts.get(key) !== st || st.waitFor !== v) return
+        st.waitFor = null
+        // Нужное событие не пришло, а другие пропущены: сверяемся с базой
+        if (st.skipped) void pullText(key)
+      }, PENDING_TTL)
+    }
+  }
+
+  const pullText = async (key: string) => {
+    const st = texts.get(key)
+    if (!st || st.busy) return
+    const [table, id] = splitKey(key)
+    st.busy = true
+    try {
+      const fresh = await track(api.loadText(table, id))
+      if (fresh && texts.get(key) === st) {
+        takeRemote(key, st, fresh.text, fresh.version)
+        syncEvents(key, st)
+      }
+    } catch { /* при восстановлении связи данные перечитаются целиком */ } finally {
+      st.busy = false
+    }
+    drainText(key)
+  }
+
+  const drainText = (key: string) => {
+    const st = texts.get(key)
+    if (!st || st.busy || st.waitFor) return
+    for (const e of st.queue.splice(0)) {
+      if (normVersion(e.version) !== normVersion(st.version)) takeRemote(key, st, e.text ?? st.text, e.version)
+    }
+    const [table, id] = splitKey(key)
+    const mine = currentText(table, id)
+    if (mine !== undefined && mine !== st.text && !get().unsaved[key]) void saveText(key)
+  }
+
+  const onTextEvent = (key: string, text: unknown, version: string) => {
+    const st = texts.get(key)
+    if (!st) return
+    const v = normVersion(version)
+    st.seen = [...st.seen.slice(-29), v]
+    if (st.waitFor) {
+      if (st.waitFor === v) st.waitFor = null
+      else st.skipped = true
+      return
+    }
+    // Длинный неизменённый текст база в событие не включает
+    st.queue.push({ text: typeof text === 'string' ? text : undefined, version })
+    drainText(key)
+  }
+
+  /** Записывает текст из хранилища в базу. Если его успели изменить, объединяет правки и пробует снова. */
+  const saveText = async (key: string) => {
+    const st = texts.get(key)
+    if (!st || st.busy) return
+    const [table, id] = splitKey(key)
+    st.busy = true
+    try {
+      for (let attempt = 0; ; attempt++) {
+        const mine = currentText(table, id)
+        if (mine === undefined || mine === st.text) break
+        if (attempt >= MAX_SAVE_ATTEMPTS) throw new Error('текст слишком часто меняется')
+        st.sent = mine
+        const patch = { [TEXT_FIELD[table]]: mine, ...(table === 'notes' ? { updated_by: get().me?.id ?? null } : {}) }
+        const version = await track(api.saveText(table, id, patch as never, st.version))
+        if (texts.get(key) !== st) return
+        if (version) {
+          st.text = mine
+          st.version = version
+          st.sent = null
+        } else {
+          const fresh = await track(api.loadText(table, id))
+          if (texts.get(key) !== st) return
+          if (!fresh) throw new Error('запись не найдена в базе')
+          takeRemote(key, st, fresh.text, fresh.version)
+        }
+        syncEvents(key, st)
+      }
+      setUnsaved(key, false)
+    } catch (err) {
+      if (texts.get(key) !== st) return
+      if (!get().unsaved[key]) get().toast('Не удалось сохранить текст, пробуем ещё раз: ' + (err as Error).message)
+      setUnsaved(key, true)
+      scheduleRetry()
+    } finally {
+      st.busy = false
+    }
+    drainText(key)
+  }
+
+  const track = <T,>(p: Promise<T>): Promise<T> => {
+    inFlight++
+    changeSeq++
+    return p.finally(() => { inFlight--; changeSeq++ })
+  }
+
+  const db = {
+    insert: <K extends TableName>(table: K, row: Tables[K]) => {
+      if (isTextTable(table)) rememberText(table, row as unknown as TextRow)
+      return track(api.insert(table, row))
+    },
+    remove: (table: TableName, id: string) => track(api.remove(table, id)),
+    update: <K extends TableName>(table: K, id: string, patch: Partial<Tables[K]>) => {
+      if (api.mode !== 'supabase') return track(api.update(table, id, patch))
+      const key = table + ':' + id
+      const fields = pending.get(key) ?? new Map<string, { value: unknown; at: number }>()
+      const at = Date.now()
+      const sent = Object.entries(patch).filter(([f]) => !SERVER_FIELDS.has(f)).map(([f, value]) => [f, { value, at }] as const)
+      sent.forEach(([f, entry]) => fields.set(f, entry))
+      pending.set(key, fields)
+      const forget = () => {
+        sent.forEach(([f, entry]) => { if (fields.get(f) === entry) fields.delete(f) })
+        if (fields.size === 0 && pending.get(key) === fields) pending.delete(key)
+      }
+      setTimeout(forget, PENDING_TTL)
+      return track(api.update(table, id, patch)).catch((err) => { forget(); throw err })
+    },
+  }
+
+  /** Повторяет вставку без ошибки, если строка уже есть в базе. */
+  const insertOnce = async <K extends TableName>(table: K, row: Tables[K]) => {
+    try {
+      await db.insert(table, row)
+    } catch (err) {
+      if (!/duplicate key/i.test((err as Error).message)) throw err
+    }
+    if (!(get()[table] as { id: string }[]).some((r) => r.id === row.id)) {
+      apply({ table, type: 'INSERT', row: row as never })
+    }
+  }
+
+  const setUnsaved = (key: string, on: boolean) => {
+    if (!!get().unsaved[key] === on) return
+    set((s) => {
+      const next = { ...s.unsaved }
+      if (on) next[key] = true
+      else delete next[key]
+      return { unsaved: next }
+    })
+  }
+
+  const scheduleRetry = () => {
+    clearTimeout(retryTimer)
+    retryTimer = setTimeout(() => { void retryUnsaved() }, RETRY_DELAY)
+  }
+
+  const retryUnsaved = async () => {
+    clearTimeout(retryTimer)
+    for (const key of Object.keys(get().unsaved)) {
+      const [table, id] = splitKey(key)
+      if (currentText(table, id) === undefined) setUnsaved(key, false)
+      else await saveText(key)
+    }
+    if (Object.keys(get().unsaved).length > 0) scheduleRetry()
+  }
+
+  /** Перечитывает базу после подключения: события за время обрыва связи не приходят. */
+  const resync = async (forSession: number, attempt = 0): Promise<void> => {
+    const again = () => { if (attempt < 60) setTimeout(() => { void resync(forSession, attempt + 1) }, 1000) }
+    if (forSession !== session) return
+    if (inFlight > 0) { again(); return }
+    const seq = changeSeq
+    let snap: Snapshot
+    try {
+      snap = await api.loadAll()
+    } catch {
+      again()
+      return
+    }
+    if (forSession !== session) return
+    // Пока грузили, что-то изменилось: снимок мог устареть
+    if (seq !== changeSeq) { again(); return }
+    const mergeRows = <T extends TextRow>(table: TextTable, rows: T[]): T[] =>
+      rows.map((r) => {
+        const key = table + ':' + r.id
+        const st = texts.get(key)
+        const mine = currentText(table, r.id)
+        const remote = String(r[TEXT_FIELD[table]] ?? '')
+        const next = st && mine !== undefined ? mergeRemote(key, st, mine, remote) : remote
+        rememberText(table, r)
+        if (next === remote) return r
+        setUnsaved(key, true)
+        return { ...r, [TEXT_FIELD[table]]: next }
+      })
+    const notes = mergeRows('notes', snap.notes as unknown as TextRow[]) as unknown as Note[]
+    const tasks = mergeRows('tasks', snap.tasks as unknown as TextRow[]) as unknown as Task[]
+    set((s) => ({ ...snap, notes, tasks, me: snap.profiles.find((p) => p.id === s.me?.id) ?? s.me }))
+    void retryUnsaved()
+  }
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => { void retryUnsaved() })
+    window.addEventListener('beforeunload', (e) => {
+      if (Object.keys(get().unsaved).length > 0) e.preventDefault()
+    })
+  }
+
+  /** Событие из базы: отбрасывает поля, поверх которых уже отправлено более новое значение. */
+  const applyRemote = (e: ChangeEvent) => {
+    changeSeq++
+    const key = e.table + ':' + e.row.id
+    if (e.type === 'DELETE') { texts.delete(key); apply(e); return }
+    const row = { ...e.row }
+    const fields = pending.get(key)
+    fields?.forEach((entry, f) => {
+      if (!(f in row)) return
+      // Эхо вставки всегда старше последующих правок
+      if (e.type === 'UPDATE' && same(row[f], entry.value)) fields.delete(f)
+      else delete row[f]
+    })
+    if (fields?.size === 0) pending.delete(key)
+    if (!isTextTable(e.table)) { apply({ ...e, row }); return }
+    if (currentText(e.table, e.row.id) === undefined) {
+      if (typeof row[TEXT_FIELD[e.table]] === 'string') rememberText(e.table, row as TextRow)
+      apply({ ...e, row })
+      return
+    }
+    delete row[TEXT_FIELD[e.table]]
+    apply({ ...e, row })
+    onTextEvent(key, e.row[TEXT_FIELD[e.table]], String(e.row.updated_at))
+  }
+
   const apply = (e: ChangeEvent) =>
     set((s) => {
       const arr = s[e.table] as { id: string }[]
@@ -163,15 +486,27 @@ export const useStore = create<State>((set, get) => {
 
   const resetSession = () => {
     unsub?.(); unsub = null
-    set({ ...empty, me: null, ready: false, loading: false })
+    session++
+    pending.clear()
+    texts.clear()
+    clearTimeout(retryTimer)
+    set({ ...empty, me: null, ready: false, loading: false, loadError: null, trash: [], unsaved: {}, toasts: [] })
   }
 
   const start = async (me: Profile) => {
-    set({ loading: true })
-    const snap = await api.loadAll()
-    set({ ...snap, me, ready: true, loading: false })
-    unsub?.()
-    unsub = api.subscribe(apply, resetSession)
+    set({ loading: true, loadError: null })
+    try {
+      const snap = await api.loadAll()
+      texts.clear()
+      snap.notes.forEach((n) => rememberText('notes', n as unknown as TextRow))
+      snap.tasks.forEach((t) => rememberText('tasks', t as unknown as TextRow))
+      set({ ...snap, me, trash: loadTrash(me.id), ready: true, loading: false })
+      unsub?.()
+      const current = ++session
+      unsub = api.subscribe(applyRemote, resetSession, () => { void resync(current) })
+    } catch (err) {
+      set({ loading: false, loadError: (err as Error).message || 'Неизвестная ошибка' })
+    }
   }
 
   const notify = (userId: string, taskId: string, type: NotificationType, body = '') => {
@@ -187,13 +522,13 @@ export const useStore = create<State>((set, get) => {
       read: false,
       created_at: new Date().toISOString(),
     }
-    api.insert('notifications', row).catch(() => {})
+    db.insert('notifications', row).catch(() => {})
   }
 
   const pushTrash = (entry: TrashEntry) => {
     set((s) => {
       const next = [entry, ...s.trash.filter((x) => x.id !== entry.id)].slice(0, MAX_TRASH)
-      saveTrash(next)
+      saveTrash(s.me?.id, next)
       return { trash: next }
     })
   }
@@ -201,7 +536,7 @@ export const useStore = create<State>((set, get) => {
   const dropTrash = (entryId: string) => {
     set((s) => {
       const next = s.trash.filter((x) => x.id !== entryId)
-      saveTrash(next)
+      saveTrash(s.me?.id, next)
       return { trash: next }
     })
   }
@@ -212,16 +547,19 @@ export const useStore = create<State>((set, get) => {
     ready: false,
     loading: true,
     toasts: [],
-    trash: loadTrash(),
+    loadError: null,
+    unsaved: {},
+    trash: [],
     completedTasks: {},
     completedCols: {},
     async init() {
+      set({ loading: true, loadError: null })
       try {
         const me = await api.getSession()
         if (me) await start(me)
         else set({ loading: false })
-      } catch {
-        set({ loading: false })
+      } catch (err) {
+        set({ loading: false, loadError: (err as Error).message || 'Неизвестная ошибка' })
       }
     },
     async signIn(email, password) {
@@ -231,7 +569,7 @@ export const useStore = create<State>((set, get) => {
     async signOut() {
       unsub?.(); unsub = null
       await api.signOut()
-      set({ ...empty, me: null, ready: false })
+      resetSession()
     },
     toast(text, opts) {
       const id = ++tid
@@ -244,8 +582,7 @@ export const useStore = create<State>((set, get) => {
     },
     add(table, row) {
       apply({ table, type: 'INSERT', row: row as never })
-      api
-        .insert(table, row)
+      db.insert(table, row)
         .then(() => {
           if (table === 'tasks') {
             const t = row as Task
@@ -299,15 +636,37 @@ export const useStore = create<State>((set, get) => {
           }, 1150)
         }
       }
-      api
-        .update(table, id, fullPatch)
+      let rest: Partial<Tables[typeof table]> = fullPatch
+      if (isTextTable(table) && TEXT_FIELD[table] in fullPatch) {
+        const old = prev as unknown as Record<string, unknown>
+        const field = TEXT_FIELD[table]
+        const { [field]: text, ...others } = fullPatch as Record<string, unknown>
+        rest = others as typeof rest
+        if (text !== old[field]) {
+          const key = table + ':' + id
+          if (!texts.has(key)) texts.set(key, newSync(String(old[field] ?? ''), UNKNOWN_VERSION))
+          void saveText(key)
+          // Автор и время записываются вместе с текстом
+          const changed = Object.entries(others).filter(([f, v]) => f !== 'updated_at' && f !== 'updated_by' && !same(v, old[f]))
+          if (changed.length === 0) return
+          rest = Object.fromEntries(changed) as typeof rest
+        }
+      }
+      db.update(table, id, rest)
         .then(() => {
           if (shouldNotifyAssignee && nextAssignee) {
             notify(nextAssignee, id, 'assigned')
           }
         })
         .catch((err) => {
-          apply({ table, type: 'UPDATE', row: prev as never })
+          const cur = (get()[table] as { id: string }[]).find((r) => r.id === id) as Record<string, unknown> | undefined
+          if (!cur) return
+          // Откатываем только то, что не записалось и с тех пор не менялось
+          const revert: Record<string, unknown> = {}
+          for (const [f, value] of Object.entries(rest)) {
+            if (same(cur[f], value)) revert[f] = (prev as Record<string, unknown>)[f]
+          }
+          apply({ table, type: 'UPDATE', row: { id, ...revert } })
           get().toast('Не удалось сохранить: ' + err.message)
         })
     },
@@ -398,7 +757,7 @@ export const useStore = create<State>((set, get) => {
           notes: s.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n)),
         }))
       }
-      api.remove(table, id).catch((err) => {
+      db.remove(table, id).catch((err) => {
         if (trashEntry) dropTrash(trashEntry.id)
         if (prev) apply({ table, type: 'INSERT', row: prev as never })
         if (prevSubs.length || prevComments.length || prevNotifs.length) {
@@ -459,8 +818,8 @@ export const useStore = create<State>((set, get) => {
           onAction: () => { void get().restoreTrash(entry.id) },
         },
       )
-      Promise.all(folderNotes.map((n) => api.update('notes', n.id, { folder_id: destId, folder: destName })))
-        .then(() => api.remove('note_folders', folderId))
+      Promise.all(folderNotes.map((n) => db.update('notes', n.id, { folder_id: destId, folder: destName })))
+        .then(() => db.remove('note_folders', folderId))
         .catch((err) => {
           dropTrash(entry.id)
           set((st) => ({
@@ -504,8 +863,8 @@ export const useStore = create<State>((set, get) => {
         },
       )
 
-      Promise.all(folderNotes.map((n) => api.remove('notes', n.id)))
-        .then(() => api.remove('note_folders', folderId))
+      Promise.all(folderNotes.map((n) => db.remove('notes', n.id)))
+        .then(() => db.remove('note_folders', folderId))
         .catch((err) => {
           dropTrash(entry.id)
           set((st) => ({
@@ -533,8 +892,8 @@ export const useStore = create<State>((set, get) => {
       }))
       get().toast(`Задачи перенесены в «${destCol.title}», колонка удалена`)
 
-      Promise.all(affected.map((t) => api.update('tasks', t.id, { column_id: targetColId, updated_at: nowIso })))
-        .then(() => api.remove('columns', colId))
+      Promise.all(affected.map((t) => db.update('tasks', t.id, { column_id: targetColId, updated_at: nowIso })))
+        .then(() => db.remove('columns', colId))
         .catch((err) => {
           set((st) => ({
             columns: st.columns.some((c) => c.id === col.id) ? st.columns : [...st.columns, col],
@@ -563,10 +922,10 @@ export const useStore = create<State>((set, get) => {
 
       Promise.all(
         affected.map((t) =>
-          api.update('tasks', t.id, { milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso }),
+          db.update('tasks', t.id, { milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso }),
         ),
       )
-        .then(() => api.remove('milestones', milestoneId))
+        .then(() => db.remove('milestones', milestoneId))
         .catch((err) => {
           set((st) => ({
             milestones: st.milestones.some((m) => m.id === stage.id) ? st.milestones : [...st.milestones, stage],
@@ -617,20 +976,17 @@ export const useStore = create<State>((set, get) => {
             related_ids: (entry.task.related_ids ?? []).filter((rid) => existingTaskIds.has(rid)),
           }
 
-          apply({ table: 'tasks', type: 'INSERT', row: safeTask as never })
-          await api.insert('tasks', safeTask)
+          await insertOnce('tasks', safeTask)
 
           if (entry.subtasks.length > 0) {
-            entry.subtasks.forEach((sub) => apply({ table: 'subtasks', type: 'INSERT', row: sub as never }))
-            await Promise.all(entry.subtasks.map((sub) => api.insert('subtasks', sub)))
+            await Promise.all(entry.subtasks.map((sub) => insertOnce('subtasks', sub)))
           }
           if (entry.comments.length > 0) {
             const safeComments = entry.comments.map((c) => ({
               ...c,
               author_id: c.author_id && profileIds.has(c.author_id) ? c.author_id : null,
             }))
-            safeComments.forEach((c) => apply({ table: 'comments', type: 'INSERT', row: c as never }))
-            await Promise.all(safeComments.map((c) => api.insert('comments', c)))
+            await Promise.all(safeComments.map((c) => insertOnce('comments', c)))
           }
           for (const otherId of entry.linkedFromTaskIds) {
             const other = get().tasks.find((t) => t.id === otherId)
@@ -652,8 +1008,7 @@ export const useStore = create<State>((set, get) => {
             folder: folder ? folder.name : '',
             updated_by: entry.note.updated_by && profileIds.has(entry.note.updated_by) ? entry.note.updated_by : (s.me?.id ?? null),
           }
-          apply({ table: 'notes', type: 'INSERT', row: safeNote as never })
-          await api.insert('notes', safeNote)
+          await insertOnce('notes', safeNote)
           get().toast(`Заметка «${safeNote.title}» восстановлена`)
           return
         }
@@ -662,8 +1017,7 @@ export const useStore = create<State>((set, get) => {
           const s = get()
           const profileIds = new Set(s.profiles.map((p) => p.id))
           if (!s.note_folders.some((f) => f.id === entry.folder.id)) {
-            apply({ table: 'note_folders', type: 'INSERT', row: entry.folder as never })
-            await api.insert('note_folders', entry.folder)
+            await insertOnce('note_folders', entry.folder)
           }
           if (entry.deletedNotes.length > 0) {
             const safeNotes = entry.deletedNotes.map((n) => ({
@@ -672,8 +1026,7 @@ export const useStore = create<State>((set, get) => {
               folder: entry.folder.name,
               updated_by: n.updated_by && profileIds.has(n.updated_by) ? n.updated_by : (s.me?.id ?? null),
             }))
-            safeNotes.forEach((n) => apply({ table: 'notes', type: 'INSERT', row: n as never }))
-            await Promise.all(safeNotes.map((n) => api.insert('notes', n)))
+            await Promise.all(safeNotes.map((n) => insertOnce('notes', n)))
           }
           if (entry.reassignedNotes.length > 0) {
             const liveNotes = get().notes
@@ -695,7 +1048,7 @@ export const useStore = create<State>((set, get) => {
     },
     clearTrash() {
       set({ trash: [] })
-      saveTrash([])
+      saveTrash(get().me?.id, [])
     },
   }
 })

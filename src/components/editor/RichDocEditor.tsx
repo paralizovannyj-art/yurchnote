@@ -4,6 +4,7 @@ import {
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent, type Editor } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
+import { NodeSelection } from '@tiptap/pm/state'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
@@ -41,6 +42,8 @@ export interface RichEditorHandle {
   clear(): void
   openMediaPicker(accept?: string): void
   setMarkdown(md: string): void
+  /** Подставляет текст, пришедший извне, не сбивая курсор */
+  applyRemote(md: string): void
 }
 
 type PopupState =
@@ -104,6 +107,34 @@ function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
   }
 
   return null
+}
+
+/** Если выделен целый блок (таблица, картинка), переводит курсор под него, чтобы вставка его не заменила. */
+function leaveSelectedBlock(editor: Editor) {
+  const sel = editor.state.selection
+  if (!(sel instanceof NodeSelection) || !sel.node.isBlock) return
+  const pos = sel.to
+  const next = editor.state.doc.nodeAt(pos)
+  if (next?.type.name === 'paragraph' && next.content.size === 0) {
+    editor.commands.setTextSelection(pos + 1)
+    return
+  }
+  editor.chain().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run()
+}
+
+/** Меняет в документе только отличающийся участок: курсор и история отмены сохраняются. */
+function replaceChangedPart(editor: Editor, md: string) {
+  const { state } = editor
+  const next = state.schema.nodeFromJSON(markdownToDoc(md))
+  const start = state.doc.content.findDiffStart(next.content)
+  const end = state.doc.content.findDiffEnd(next.content)
+  if (start === null || !end) return
+  let { a, b } = end
+  const overlap = start - Math.min(a, b)
+  if (overlap > 0) { a += overlap; b += overlap }
+  editor.view.dispatch(
+    state.tr.replace(start, a, next.slice(start, b)).setMeta('addToHistory', false).setMeta('preventUpdate', true),
+  )
 }
 
 function extractHeadings(editor: Editor): DocHeading[] {
@@ -196,6 +227,7 @@ export function RichDocEditor({
       if (insertPos !== undefined) {
         ed.chain().focus().insertContentAt(insertPos, nodeSpec).run()
       } else {
+        leaveSelectedBlock(ed)
         ed.chain().focus().insertContent(nodeSpec).run()
       }
 
@@ -262,6 +294,7 @@ export function RichDocEditor({
   }, [])
 
   const insertTable = useCallback((ed: Editor) => {
+    leaveSelectedBlock(ed)
     ed.chain().focus().insertContent({
       type: 'docTable',
       attrs: {
@@ -272,6 +305,7 @@ export function RichDocEditor({
   }, [])
 
   const insertToggle = useCallback((ed: Editor) => {
+    leaveSelectedBlock(ed)
     ed.chain().focus().insertContent({
       type: 'docToggle',
       attrs: { summary: 'Сворачиваемый блок', open: true },
@@ -280,6 +314,7 @@ export function RichDocEditor({
   }, [])
 
   const insertCallout = useCallback((ed: Editor, calloutVariant: 'idea' | 'warn' | 'game' | 'info' = 'idea') => {
+    leaveSelectedBlock(ed)
     ed.chain().focus().insertContent({
       type: 'docCallout',
       attrs: { variant: calloutVariant },
@@ -312,7 +347,7 @@ export function RichDocEditor({
       hint: 'Упомянуть заметку, мудборд или задачу ([[)',
       keywords: 'задача заметка мудборд ссылка вики task note wiki',
       icon: <Link2 size={14} />,
-      run: (ed) => { ed.chain().focus().insertContent('[[').run() },
+      run: (ed) => { leaveSelectedBlock(ed); ed.chain().focus().insertContent('[[').run() },
     },
     { id: 'hr', label: 'Разделитель', hint: 'Горизонтальная линия', keywords: 'линия разделитель hr', icon: <Minus size={14} />, run: (ed) => ed.chain().focus().setHorizontalRule().run() },
     ...GAMEDEV_TEMPLATES.map((tpl) => ({
@@ -502,13 +537,15 @@ export function RichDocEditor({
       setPopup(trig)
       if (trig) setMenuIdx(0)
     },
-    onCreate({ editor: ed }) {
-      onHeadingsRef.current?.(extractHeadings(ed))
-    },
   })
 
   const editorRef = useRef<Editor | null>(null)
   editorRef.current = editor
+
+  // Не в onCreate: он может сработать раньше, чем смонтируется страница
+  useEffect(() => {
+    if (editor) onHeadingsRef.current?.(extractHeadings(editor))
+  }, [editor])
 
   applySlashRef.current = (ed, cmd) => {
     const cur = popupRef.current
@@ -612,6 +649,15 @@ export function RichDocEditor({
             editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false })
           },
           openMediaPicker: (accept?: string) => triggerMediaPicker(accept ?? ALL_MEDIA_ACCEPT),
+          applyRemote: (md: string) => {
+            lastEmittedRef.current = md
+            try {
+              replaceChangedPart(editor, md)
+            } catch {
+              editor.commands.setContent(markdownToDoc(md), { emitUpdate: false })
+            }
+            onHeadingsRef.current?.(extractHeadings(editor))
+          },
           setMarkdown: (md: string) => {
             lastEmittedRef.current = md
             editor.commands.setContent(markdownToDoc(md), { emitUpdate: false })
@@ -727,7 +773,7 @@ export function RichDocEditor({
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(AUDIO_ACCEPT) }} title="Вставить звук / музыку (.mp3, .wav, .ogg)">
             <Volume2 size={14} />
           </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку, мудборд или задачу ([[)">
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); leaveSelectedBlock(editor); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку, мудборд или задачу ([[)">
             <Link2 size={14} />
           </button>
         </div>

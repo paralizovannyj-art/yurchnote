@@ -116,6 +116,8 @@ create table public.notes (
   folder_id uuid references public.note_folders(id) on delete set null,
   pinned boolean not null default false,
   position double precision not null default 0,
+  cover_url text,
+  cover_y smallint not null default 50,
   updated_by uuid references public.profiles(id) on delete set null,
   updated_at timestamptz not null default now(),
   created_at timestamptz not null default now()
@@ -174,14 +176,18 @@ insert into public.note_folders (name, icon, color, position) values
   ('Арт и мир', '🎨', '#ec4899', 2),
   ('Техчасть', '⚙️', '#0a84ff', 3);
 
--- Хранилище изображений и GIF (Supabase Storage)
+-- Хранилище изображений, видео и звука (Supabase Storage)
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
   'media',
   'media',
   true,
-  10485760,
-  array['image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif']
+  52428800,
+  array[
+    'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/avif',
+    'video/mp4', 'video/webm',
+    'audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave', 'audio/ogg', 'application/ogg'
+  ]
 )
 on conflict (id) do nothing;
 

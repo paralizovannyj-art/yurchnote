@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
+import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, EscGuard, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import LabelsModal from '../board/LabelsModal'
 import { uid } from '../../lib/positions'
 import { relTime } from '../../lib/dates'
+import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts'
+import { useDragSensors } from '../../lib/dragSensors'
+import { useSyncedText } from '../../lib/useSyncedText'
 import { effectiveTaskStageId, requestSwitchBoardStage } from '../../lib/tasks'
 import { GAMEDEV_TEMPLATES, findMatchingLabelId, type GamedevTemplate } from '../../lib/templates'
 import type { Priority, Subtask, Task } from '../../data/types'
@@ -67,7 +70,8 @@ function Inner({
   const [title, setTitle] = useState(task.title)
   const [desc, setDesc] = useState(task.description)
   const [descUploading, setDescUploading] = useState(false)
-  const [comment, setComment] = useState('')
+  const draftKey = `${me?.id ?? ''}:${task.id}`
+  const [comment, setComment] = useState(() => loadDraft(draftKey))
   const [commentUploading, setCommentUploading] = useState(false)
   const [newSub, setNewSub] = useState('')
   const [linking, setLinking] = useState(false)
@@ -78,7 +82,7 @@ function Inner({
   const [managingLabels, setManagingLabels] = useState(false)
   const [confirm, setConfirm] = useState(false)
 
-  const subSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
+  const subSensors = useDragSensors()
   const titleRef = useRef<HTMLInputElement>(null)
   const descEditorRef = useRef<RichEditorHandle | null>(null)
   const commentEditorRef = useRef<RichEditorHandle | null>(null)
@@ -105,9 +109,11 @@ function Inner({
     if (document.activeElement !== titleRef.current) setTitle(task.title)
   }, [task.title])
 
-  useEffect(() => {
-    setDesc(task.description)
-  }, [task.description])
+  const markDescSaved = useSyncedText({
+    stored: task.description, local: desc, setLocal: setDesc, busy: descUploading, editorApiRef: descEditorRef,
+  })
+
+  useEffect(() => { saveDraft(draftKey, comment) }, [draftKey, comment])
 
   const flushEdits = useCallback(() => {
     if (deletedRef.current) return
@@ -115,14 +121,18 @@ function Inner({
     const updates: Partial<Task> = {}
     const trimmed = cur.title.trim()
     if (trimmed && trimmed !== cur.taskTitle) updates.title = trimmed
-    if (cur.desc !== cur.taskDesc) updates.description = cur.desc
+    if (cur.desc !== cur.taskDesc) {
+      updates.description = cur.desc
+      markDescSaved(cur.desc)
+    }
     if (Object.keys(updates).length > 0) patch('tasks', task.id, updates)
-  }, [patch, task.id])
+  }, [patch, task.id, markDescSaved])
 
   useEffect(() => {
     if (!editing || descUploading || desc === task.description) return
     const h = setTimeout(() => {
       if (!deletedRef.current && latestRef.current.desc !== latestRef.current.taskDesc) {
+        markDescSaved(latestRef.current.desc)
         patch('tasks', task.id, { description: latestRef.current.desc })
       }
     }, 500)
@@ -241,6 +251,7 @@ function Inner({
 
   const applyTaskTemplate = (tpl: GamedevTemplate) => {
     setDesc(tpl.taskBody)
+    markDescSaved(tpl.taskBody)
     descEditorRef.current?.setMarkdown(tpl.taskBody)
     const updates: Partial<Task> = { description: tpl.taskBody }
     if (task.label_ids.length === 0) {
@@ -256,9 +267,7 @@ function Inner({
   const doneCols = new Set(columns.filter((c) => c.is_done).map((c) => c.id))
 
   return (
-    <Drawer onClose={onClose}>
-      {editing && <EscGuard onClose={finishEditing} />}
-
+    <Drawer onClose={onClose} onEsc={editing ? finishEditing : undefined}>
       {!editing ? (
         <div key="view" className="task-mode-body">
           <div className="task-view-top">
@@ -666,7 +675,7 @@ function Inner({
       {confirm && (
         <ConfirmDialog
           text={`Задача «${task.title}» будет удалена вместе с подзадачами и комментариями.`}
-          onConfirm={() => { flushEdits(); deletedRef.current = true; del('tasks', task.id); onClose() }}
+          onConfirm={() => { flushEdits(); deletedRef.current = true; clearDraft(draftKey); del('tasks', task.id); onClose() }}
           onClose={() => setConfirm(false)}
         />
       )}

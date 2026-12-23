@@ -68,6 +68,7 @@ export default function TaskCard({
         if (overlay) return
         e.preventDefault()
         e.stopPropagation()
+        if (isDragging && transform) return
         openTaskContextMenu(task.id, e.clientX, e.clientY)
       }}
     >

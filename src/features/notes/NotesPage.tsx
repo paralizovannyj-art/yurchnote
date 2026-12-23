@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  DndContext, DragOverlay, PointerSensor, closestCenter, pointerWithin,
-  useDroppable, useSensor, useSensors,
+  DndContext, DragOverlay, closestCenter, pointerWithin,
+  useDroppable,
   type CollisionDetection, type DragEndEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
+import { useDragSensors } from '../../lib/dragSensors'
+import { unescapeMarkdown } from '../../lib/markdownText'
+import { useSyncedText } from '../../lib/useSyncedText'
 import {
   ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy,
   FolderPlus, GripVertical, Image as ImageIcon, LayoutGrid, Link2, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoreHorizontal,
@@ -63,6 +66,7 @@ function SortableNoteItem({
       onContextMenu={(e) => {
         e.preventDefault()
         e.stopPropagation()
+        if (isDragging && transform) return
         onContext(e.clientX, e.clientY)
       }}
       {...attributes}
@@ -468,7 +472,10 @@ function Editor({
   }
 
   useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
-  useEffect(() => { setContent(note.content) }, [note.content])
+  const markContentSaved = useSyncedText({
+    stored: note.content, local: content, setLocal: setContent, busy: uploading, editorApiRef,
+  })
+  const unsaved = useStore((s) => !!s.unsaved['notes:' + note.id])
   useEffect(() => { setIcon(note.icon) }, [note.icon])
   useEffect(() => { setCoverUrl(note.cover_url ?? null) }, [note.cover_url])
   useEffect(() => { setCoverY(typeof note.cover_y === 'number' ? note.cover_y : 50) }, [note.cover_y])
@@ -532,6 +539,7 @@ function Editor({
       cur.coverUrl !== cur.noteCoverUrl ||
       cur.coverY !== cur.noteCoverY
     ) {
+      markContentSaved(cur.content)
       patch('notes', note.id, {
         title: cleanTitle,
         content: cur.content,
@@ -697,6 +705,10 @@ function Editor({
           <span className="gdd-status muted">
             {uploading || coverUploading
               ? 'Загрузка файлов…'
+              : unsaved
+              ? 'Не сохранено — повторяем попытку…'
+              : dirty
+              ? 'Сохранение…'
               : `Сохранено · ${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`}
           </span>
         </div>
@@ -1128,7 +1140,7 @@ export default function NotesPage() {
   const [ctx, setCtx] = useState<SidebarCtx | null>(null)
   const [dragId, setDragId] = useState<string | null>(null)
 
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
+  const sensors = useDragSensors()
   const folders = useMemo(() => [...note_folders].sort(byPos), [note_folders])
   const folderIdSet = useMemo(() => new Set(folders.map((f) => f.id)), [folders])
 
@@ -1220,7 +1232,7 @@ export default function NotesPage() {
         const matchesFilter =
           !folderFilter ||
           (folderFilter === '__none__' ? fid === null : fid === folderFilter)
-        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : n.content
+        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : unescapeMarkdown(n.content)
         const matchesQuery =
           !query ||
           (n.title + ' ' + searchableBody + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
