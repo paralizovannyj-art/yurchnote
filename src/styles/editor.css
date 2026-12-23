@@ -33,6 +33,7 @@
 }
 
 .gdd-body-wrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -136,11 +137,52 @@
   width: 204px;
   flex: none;
   border-left: 1px solid var(--stroke);
-  padding: 18px 12px;
+  padding: 14px 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* Узкий экран: панель открывается поверх текста */
+.gdd-toc.overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(280px, 85%);
+  background: var(--toolbar-bg);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.22);
+}
+.gdd-toc-head { display: flex; align-items: center; justify-content: space-between; }
+.gdd-toc-list {
+  position: relative;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+.gdd-toc-empty { font-size: 12px; color: var(--muted); padding: 2px 8px; }
+.gdd-toc-add {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 5px 8px;
+  border-radius: 8px;
+  transition: var(--t);
+}
+.gdd-toc-add:hover { color: var(--accent); background: var(--hover); }
+.rt-btn.rt-section {
+  width: auto;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  font-size: 12px;
 }
 .gdd-toc-title {
   font-size: 11px;
@@ -148,10 +190,11 @@
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
-  padding: 0 8px 6px;
+  padding: 0 8px;
 }
 .gdd-toc-item {
   text-align: left;
+  flex: none;
   font-size: 12px;
   line-height: 1.35;
   color: var(--muted);
@@ -163,6 +206,7 @@
   transition: var(--t);
 }
 .gdd-toc-item:hover { color: var(--text); background: var(--hover); }
+.gdd-toc-item.on { color: var(--accent); background: var(--accent-soft); }
 .gdd-toc-item.lvl-2 { padding-left: 16px; }
 .gdd-toc-item.lvl-3 { padding-left: 24px; font-size: 11px; }
 
@@ -325,6 +369,7 @@
   margin: 16px 0;
 }
 .rich-prosemirror a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.rich-prosemirror :is(h1, h2, h3).is-empty::before,
 .rich-prosemirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;

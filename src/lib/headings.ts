@@ -24,12 +24,14 @@ function scrollNow(el: HTMLElement) {
   while (box && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) {
     box = box.parentElement
   }
-  if (!box) return
-  const bar = el.closest('.rich-editor')?.querySelector<HTMLElement>(':scope > .rich-toolbar')
+  // На телефоне прокручивается вся страница, и тулбар там не прилипает
+  const page = !box || box === document.body || box === document.documentElement
+  const target = page ? document.scrollingElement ?? document.documentElement : box!
+  const bar = page ? null : el.closest('.rich-editor')?.querySelector<HTMLElement>(':scope > .rich-toolbar')
   const px = (v: string) => parseFloat(v) || 0
   // Липкий тулбар отсчитывает свой top от внутреннего отступа прокручиваемого блока
-  const gap = 14 + (bar ? px(getComputedStyle(box).paddingTop) + px(getComputedStyle(bar).top) + bar.offsetHeight : 0)
-  const top = box.scrollTop + el.getBoundingClientRect().top - box.getBoundingClientRect().top - gap
+  const gap = 14 + (bar ? px(getComputedStyle(target).paddingTop) + px(getComputedStyle(bar).top) + bar.offsetHeight : 0)
+  const top = target.scrollTop + el.getBoundingClientRect().top - (page ? 0 : target.getBoundingClientRect().top) - gap
   const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  box.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' })
+  target.scrollTo({ top, behavior: calm ? 'auto' : 'smooth' })
 }

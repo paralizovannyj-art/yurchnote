@@ -37,6 +37,8 @@ export type { DocHeading }
 export interface RichEditorHandle {
   focus(): void
   scrollToPos(pos: number): void
+  /** Добавляет пустой раздел (заголовок) в конец документа и ставит в него курсор */
+  appendSection(): void
   clear(): void
   openMediaPicker(accept?: string): void
   setMarkdown(md: string): void
@@ -151,6 +153,44 @@ function replaceChangedPart(editor: Editor, md: string) {
   )
 }
 
+/** Уровень нового раздела: первый — H1, под ним H2, дальше как у предыдущего. */
+function nextSectionLevel(editor: Editor, before: number): 1 | 2 | 3 {
+  let prev = 0
+  let count = 0
+  editor.state.doc.nodesBetween(0, Math.min(before, editor.state.doc.content.size), (node, pos) => {
+    if (node.type.name === 'heading' && pos < before) {
+      prev = Number(node.attrs.level ?? 1)
+      count++
+    }
+  })
+  if (count === 0) return 1
+  return count === 1 && prev === 1 ? 2 : (prev as 1 | 2 | 3)
+}
+
+/** Делает текущую строку разделом оглавления, повторный вызов возвращает обычный текст. */
+function toggleSection(editor: Editor): boolean {
+  if (editor.isActive('heading')) {
+    editor.chain().focus().setParagraph().run()
+    return false
+  }
+  leaveSelectedBlock(editor)
+  const { $from } = editor.state.selection
+  editor.chain().focus().setHeading({ level: nextSectionLevel(editor, $from.start() - 1) }).run()
+  return true
+}
+
+function appendSection(editor: Editor) {
+  const { doc } = editor.state
+  const end = doc.content.size
+  const level = nextSectionLevel(editor, end)
+  const last = doc.lastChild
+  if (last?.type.name === 'paragraph' && last.content.size === 0) {
+    editor.chain().setTextSelection(end - 1).setHeading({ level }).focus().scrollIntoView().run()
+  } else {
+    editor.chain().insertContentAt(end, { type: 'heading', attrs: { level } }).setTextSelection(end + 1).focus().scrollIntoView().run()
+  }
+}
+
 export function RichDocEditor({
   value,
   onChange,
@@ -160,12 +200,14 @@ export function RichDocEditor({
   editable = true,
   placeholder = 'Начните писать… Введите «/» для блоков или Ctrl+V / перетащите фото, видео и звук',
   variant = 'document',
+  onSectionAdded,
   editorApiRef,
 }: {
   value: string
   onChange?: (md: string) => void
   onUploadingChange?: (uploading: boolean) => void
   onHeadingsChange?: (headings: DocHeading[]) => void
+  onSectionAdded?: () => void
   onSubmitShortcut?: () => void
   editable?: boolean
   placeholder?: string
@@ -195,6 +237,8 @@ export function RichDocEditor({
   onUploadingRef.current = onUploadingChange
   const onHeadingsRef = useRef(onHeadingsChange)
   onHeadingsRef.current = onHeadingsChange
+  const onSectionRef = useRef(onSectionAdded)
+  onSectionRef.current = onSectionAdded
   const onSubmitRef = useRef(onSubmitShortcut)
   onSubmitRef.current = onSubmitShortcut
 
@@ -333,6 +377,11 @@ export function RichDocEditor({
     leaveSelectedBlock(ed)
   }, [])
 
+  // В заметке раздел сразу виден в панели справа; у задачи панели нет, там вставляется блок в текст
+  const addSection = useCallback((ed: Editor) => {
+    if (toggleSection(ed)) onSectionRef.current?.()
+  }, [])
+
   const slashCommands = useMemo<SlashCommand[]>(() => [
     { id: 'p', label: 'Текст', hint: 'Обычный абзац', keywords: 'текст абзац text p', icon: <Type size={14} />, run: (ed) => ed.chain().focus().setParagraph().run() },
     { id: 'h1', label: 'Заголовок 1', hint: 'Крупный раздел', keywords: 'заголовок h1 1 title', icon: <Heading1 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 1 }).run() },
@@ -340,7 +389,10 @@ export function RichDocEditor({
     { id: 'h3', label: 'Заголовок 3', hint: 'Мелкий заголовок', keywords: 'заголовок h3 3', icon: <Heading3 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run() },
     { id: 'table', label: 'Таблица баланса', hint: 'Стеклянная таблица с + строка / + столбец', keywords: 'таблица баланс статы урон хп table grid', icon: <Table2 size={14} />, run: insertTable },
     { id: 'toggle', label: 'Спойлер (Toggle)', hint: 'Сворачиваемый блок для деталей и лора', keywords: 'спойлер скрыть свернуть toggle spoiler details', icon: <ChevronRightSquare size={14} />, run: insertToggle },
-    { id: 'toc', label: 'Оглавление', hint: 'Список заголовков со ссылками', keywords: 'оглавление содержание toc contents', icon: <TableOfContents size={14} />, run: insertToc },
+    ...(variant === 'document'
+      ? [{ id: 'section', label: 'Раздел оглавления', hint: 'Строка появится в панели справа', keywords: 'раздел оглавление глава содержание section', icon: <TableOfContents size={14} />, run: addSection }]
+      : []),
+    { id: 'toc', label: 'Оглавление в тексте', hint: 'Блок со списком разделов', keywords: 'оглавление содержание toc contents', icon: <TableOfContents size={14} />, run: insertToc },
     { id: 'callout-idea', label: 'Врезка: Идея', hint: 'Стеклянная плашка 💡 Идея', keywords: 'врезка идея callout idea', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>💡</span>, run: (ed) => insertCallout(ed, 'idea') },
     { id: 'callout-warn', label: 'Врезка: Важно', hint: 'Стеклянная плашка ⚠️ Важно', keywords: 'врезка важно предупреждение callout warn', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>⚠️</span>, run: (ed) => insertCallout(ed, 'warn') },
     { id: 'callout-game', label: 'Врезка: Геймплей', hint: 'Стеклянная плашка 🎮 Геймплей', keywords: 'врезка геймплей механика callout game', icon: <span style={{ fontSize: 13, lineHeight: 1 }}>🎮</span>, run: (ed) => insertCallout(ed, 'game') },
@@ -374,7 +426,7 @@ export function RichDocEditor({
         if (doc.content) ed.chain().focus().insertContent(doc.content).run()
       },
     })),
-  ], [insertCallout, insertTable, insertToc, insertToggle, triggerMediaPicker, variant])
+  ], [addSection, insertCallout, insertTable, insertToc, insertToggle, triggerMediaPicker, variant])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -453,7 +505,7 @@ export function RichDocEditor({
       }),
       TaskList,
       TaskItem.configure({ nested: true }),
-      Placeholder.configure({ placeholder }),
+      Placeholder.configure({ placeholder: ({ node }) => (node.type.name === 'heading' ? 'Название раздела' : placeholder) }),
       TrailingNode,
       DocImage,
       DocVideo,
@@ -684,6 +736,7 @@ export function RichDocEditor({
     editorApiRef.current = editor
       ? {
           focus: () => editor.commands.focus(),
+          appendSection: () => appendSection(editor),
           scrollToPos: (pos: number) => {
             try {
               const dom = editor.view.nodeDOM(pos)
@@ -761,6 +814,15 @@ export function RichDocEditor({
     >
       {showToolbar && (
         <div className="rich-toolbar">
+          {variant === 'document' && (
+            <>
+              <button type="button" className="rt-btn rt-section" onMouseDown={(e) => { e.preventDefault(); addSection(editor) }} title="Сделать строку разделом оглавления (повторно — убрать)">
+                <TableOfContents size={14} />
+                Раздел
+              </button>
+              <span className="rt-sep" />
+            </>
+          )}
           <button type="button" className={'rt-btn' + (editor.isActive('heading', { level: 1 }) ? ' on' : '')} onMouseDown={(e) => { e.preventDefault(); editor.chain().focus().toggleHeading({ level: 1 }).run() }} title="Заголовок 1">
             <Heading1 size={14} />
           </button>
@@ -810,9 +872,11 @@ export function RichDocEditor({
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertCallout(editor, 'idea') }} title="Цветная врезка (/врезка)">
             <Lightbulb size={14} />
           </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToc(editor) }} title="Оглавление (/оглавление)">
-            <TableOfContents size={14} />
-          </button>
+          {variant !== 'document' && (
+            <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToc(editor) }} title="Оглавление (/оглавление)">
+              <TableOfContents size={14} />
+            </button>
+          )}
           <span className="rt-sep" />
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(IMAGE_ACCEPT) }} title="Вставить фото / GIF (также Ctrl+V)">
             <ImagePlus size={14} />

@@ -17,6 +17,7 @@ import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
 import { createEmptyMoodboardContent, isMoodboardContent } from '../../lib/moodboard'
 import MoodboardView from './MoodboardView'
 import { NoteHistory } from './NoteHistory'
+import { NoteToc, useNarrowToc } from './NoteToc'
 import type { Note, NoteFolder, NoteVersion } from '../../data/types'
 
 export function NoteEditor({
@@ -45,8 +46,12 @@ export function NoteEditor({
   const [coverUploading, setCoverUploading] = useState(false)
   const [locked, setLocked] = useState(false)
   const [wide, setWide] = useState(() => localStorage.getItem('notes-wide') === '1')
-  const [showToc, setShowToc] = useState(true)
+  // null — панель открывается сама, как только в заметке есть разделы
+  const [tocOpen, setTocOpen] = useState<boolean | null>(null)
+  const narrowToc = useNarrowToc()
+  const canvasRef = useRef<HTMLDivElement>(null)
   const [headings, setHeadings] = useState<DocHeading[]>([])
+  const showToc = tocOpen ?? (!narrowToc && headings.length > 0)
   const [iconPicker, setIconPicker] = useState(false)
   const [iconPos, setIconPos] = useState({ left: 24, top: 96 })
   const [coverPicker, setCoverPicker] = useState(false)
@@ -349,11 +354,11 @@ export function NoteEditor({
         </div>
 
         <div className="gdd-topbar-right">
-          {!isMoodboard && headings.length >= 2 && (
+          {!isMoodboard && (
             <button
               type="button"
               className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
-              onClick={() => setShowToc((v) => !v)}
+              onClick={() => setTocOpen(!showToc)}
               title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
             >
               <ListTree size={15} />
@@ -404,7 +409,7 @@ export function NoteEditor({
       </div>
 
       <div className="gdd-body-wrap">
-        <div className={'gdd-canvas' + (cover.kind !== 'none' ? ' has-cover' : '')}>
+        <div ref={canvasRef} className={'gdd-canvas' + (cover.kind !== 'none' ? ' has-cover' : '')}>
           {cover.kind !== 'none' && (
             <div
               ref={coverBannerRef}
@@ -594,6 +599,7 @@ export function NoteEditor({
                   onChange={setContent}
                   onUploadingChange={setUploading}
                   onHeadingsChange={setHeadings}
+                  onSectionAdded={() => { if (!narrowToc) setTocOpen(true) }}
                   editable={!locked}
                   variant="document"
                   placeholder="Начните писать диздок… Введите «/» для таблиц, спойлеров и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
@@ -744,20 +750,22 @@ export function NoteEditor({
           document.body,
         )}
 
-        {!isMoodboard && showToc && headings.length >= 2 && (
-          <aside className="gdd-toc" aria-label="Оглавление">
-            <div className="gdd-toc-title">Оглавление</div>
-            {headings.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className={`gdd-toc-item lvl-${h.level}`}
-                onClick={() => editorApiRef.current?.scrollToPos(h.pos)}
-              >
-                {h.text}
-              </button>
-            ))}
-          </aside>
+        {!isMoodboard && showToc && (
+          <NoteToc
+            headings={headings}
+            canvasRef={canvasRef}
+            overlay={narrowToc}
+            locked={locked}
+            onPick={(pos) => {
+              editorApiRef.current?.scrollToPos(pos)
+              if (narrowToc) setTocOpen(false)
+            }}
+            onAdd={() => {
+              editorApiRef.current?.appendSection()
+              if (narrowToc) setTocOpen(false)
+            }}
+            onClose={() => setTocOpen(false)}
+          />
         )}
       </div>
 
