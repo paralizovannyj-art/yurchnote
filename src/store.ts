@@ -101,6 +101,8 @@ interface State extends Snapshot {
   del(table: TableName, id: string): void
   deleteFolderMoveNotes(folderId: string, targetFolderId: string | null): void
   deleteFolderWithNotes(folderId: string): void
+  deleteColumnMoveTasks(colId: string, targetColId: string): void
+  deleteMilestoneMoveTasks(milestoneId: string, fallbackStageId: string): void
   restoreTrash(entryId: string): Promise<void>
   removeTrash(entryId: string): void
   clearTrash(): void
@@ -242,24 +244,28 @@ export const useStore = create<State>((set, get) => {
     },
     add(table, row) {
       apply({ table, type: 'INSERT', row: row as never })
-      if (table === 'tasks') {
-        const t = row as Task
-        if (t.assignee_id) notify(t.assignee_id, t.id, 'assigned')
-      } else if (table === 'comments') {
-        const c = row as Comment
-        const task = get().tasks.find((t) => t.id === c.task_id)
-        if (task) {
-          const recipients = new Set<string>()
-          if (task.assignee_id) recipients.add(task.assignee_id)
-          if (task.created_by) recipients.add(task.created_by)
-          const preview = commentPreview(c.body)
-          recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
-        }
-      }
-      api.insert(table, row).catch((err) => {
-        apply({ table, type: 'DELETE', row: row as never })
-        get().toast('Не удалось сохранить: ' + err.message)
-      })
+      api
+        .insert(table, row)
+        .then(() => {
+          if (table === 'tasks') {
+            const t = row as Task
+            if (t.assignee_id) notify(t.assignee_id, t.id, 'assigned')
+          } else if (table === 'comments') {
+            const c = row as Comment
+            const task = get().tasks.find((t) => t.id === c.task_id)
+            if (task) {
+              const recipients = new Set<string>()
+              if (task.assignee_id) recipients.add(task.assignee_id)
+              if (task.created_by) recipients.add(task.created_by)
+              const preview = commentPreview(c.body)
+              recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
+            }
+          }
+        })
+        .catch((err) => {
+          apply({ table, type: 'DELETE', row: row as never })
+          get().toast('Не удалось сохранить: ' + err.message)
+        })
     },
     patch(table, id, patch) {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
@@ -269,13 +275,9 @@ export const useStore = create<State>((set, get) => {
           ? ({ ...patch, updated_at: new Date().toISOString() } as typeof patch)
           : patch
       const prevAssignee = table === 'tasks' ? (prev as Task).assignee_id : null
+      const nextAssignee = table === 'tasks' && 'assignee_id' in fullPatch ? (fullPatch as Partial<Task>).assignee_id : null
+      const shouldNotifyAssignee = Boolean(nextAssignee && nextAssignee !== prevAssignee)
       apply({ table, type: 'UPDATE', row: { id, ...fullPatch } as never })
-      if (table === 'tasks' && 'assignee_id' in fullPatch) {
-        const nextAssignee = (fullPatch as Partial<Task>).assignee_id
-        if (nextAssignee && nextAssignee !== prevAssignee) {
-          notify(nextAssignee, id, 'assigned')
-        }
-      }
       if (table === 'tasks' && 'column_id' in fullPatch) {
         const prevCol = get().columns.find((c) => c.id === (prev as Task).column_id)
         const nextCol = get().columns.find((c) => c.id === (fullPatch as Partial<Task>).column_id)
@@ -297,10 +299,17 @@ export const useStore = create<State>((set, get) => {
           }, 1150)
         }
       }
-      api.update(table, id, fullPatch).catch((err) => {
-        apply({ table, type: 'UPDATE', row: prev as never })
-        get().toast('Не удалось сохранить: ' + err.message)
-      })
+      api
+        .update(table, id, fullPatch)
+        .then(() => {
+          if (shouldNotifyAssignee && nextAssignee) {
+            notify(nextAssignee, id, 'assigned')
+          }
+        })
+        .catch((err) => {
+          apply({ table, type: 'UPDATE', row: prev as never })
+          get().toast('Не удалось сохранить: ' + err.message)
+        })
     },
     del(table, id) {
       const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
@@ -422,8 +431,10 @@ export const useStore = create<State>((set, get) => {
       const folder = s.note_folders.find((f) => f.id === folderId)
       if (!folder) return
       const destFolder = targetFolderId ? s.note_folders.find((f) => f.id === targetFolderId) : undefined
+      const destId = destFolder?.id ?? null
       const destName = destFolder?.name ?? ''
       const folderNotes = s.notes.filter((n) => n.folder_id === folderId)
+      const noteIdSet = new Set(folderNotes.map((n) => n.id))
 
       const entry: TrashEntry = {
         id: uid(),
@@ -437,8 +448,10 @@ export const useStore = create<State>((set, get) => {
       }
       pushTrash(entry)
 
-      folderNotes.forEach((n) => get().patch('notes', n.id, { folder_id: destFolder?.id ?? null, folder: destName }))
-      apply({ table: 'note_folders', type: 'DELETE', row: { id: folderId } })
+      set((st) => ({
+        notes: st.notes.map((n) => (noteIdSet.has(n.id) ? { ...n, folder_id: destId, folder: destName } : n)),
+        note_folders: st.note_folders.filter((f) => f.id !== folderId),
+      }))
       get().toast(
         destFolder ? `Заметки перенесены в «${destName}», папка удалена` : `Папка «${folder.name}» удалена`,
         {
@@ -446,12 +459,16 @@ export const useStore = create<State>((set, get) => {
           onAction: () => { void get().restoreTrash(entry.id) },
         },
       )
-      api.remove('note_folders', folderId).catch((err) => {
-        dropTrash(entry.id)
-        apply({ table: 'note_folders', type: 'INSERT', row: folder as never })
-        folderNotes.forEach((n) => get().patch('notes', n.id, { folder_id: folder.id, folder: folder.name }))
-        get().toast('Не удалось удалить папку: ' + err.message)
-      })
+      Promise.all(folderNotes.map((n) => api.update('notes', n.id, { folder_id: destId, folder: destName })))
+        .then(() => api.remove('note_folders', folderId))
+        .catch((err) => {
+          dropTrash(entry.id)
+          set((st) => ({
+            note_folders: st.note_folders.some((f) => f.id === folder.id) ? st.note_folders : [...st.note_folders, folder],
+            notes: st.notes.map((n) => (noteIdSet.has(n.id) ? { ...n, folder_id: folder.id, folder: folder.name } : n)),
+          }))
+          get().toast('Не удалось удалить папку: ' + err.message)
+        })
     },
     deleteFolderWithNotes(folderId) {
       const s = get()
@@ -499,6 +516,70 @@ export const useStore = create<State>((set, get) => {
             ],
           }))
           get().toast('Не удалось удалить папку: ' + err.message)
+        })
+    },
+    deleteColumnMoveTasks(colId, targetColId) {
+      const s = get()
+      const col = s.columns.find((c) => c.id === colId)
+      const destCol = s.columns.find((c) => c.id === targetColId)
+      if (!col || !destCol || colId === targetColId) return
+      const affected = s.tasks.filter((t) => t.column_id === colId)
+      const affectedIds = new Set(affected.map((t) => t.id))
+      const nowIso = new Date().toISOString()
+
+      set((st) => ({
+        tasks: st.tasks.map((t) => (affectedIds.has(t.id) ? { ...t, column_id: targetColId, updated_at: nowIso } : t)),
+        columns: st.columns.filter((c) => c.id !== colId),
+      }))
+      get().toast(`Задачи перенесены в «${destCol.title}», колонка удалена`)
+
+      Promise.all(affected.map((t) => api.update('tasks', t.id, { column_id: targetColId, updated_at: nowIso })))
+        .then(() => api.remove('columns', colId))
+        .catch((err) => {
+          set((st) => ({
+            columns: st.columns.some((c) => c.id === col.id) ? st.columns : [...st.columns, col],
+            tasks: st.tasks.map((t) => (affectedIds.has(t.id) ? { ...t, column_id: colId } : t)),
+          }))
+          get().toast('Не удалось удалить колонку: ' + err.message)
+        })
+    },
+    deleteMilestoneMoveTasks(milestoneId, fallbackStageId) {
+      const s = get()
+      const stage = s.milestones.find((m) => m.id === milestoneId)
+      const fallback = s.milestones.find((m) => m.id === fallbackStageId)
+      if (!stage || !fallback || milestoneId === fallbackStageId) return
+      const affected = s.tasks.filter((t) => t.milestone_id === milestoneId)
+      const prevTaskById = new Map(affected.map((t) => [t.id, t]))
+      const removedCps = s.checkpoints.filter((c) => c.milestone_id === milestoneId)
+      const nowIso = new Date().toISOString()
+
+      set((st) => ({
+        tasks: st.tasks.map((t) =>
+          prevTaskById.has(t.id) ? { ...t, milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso } : t,
+        ),
+        checkpoints: st.checkpoints.filter((c) => c.milestone_id !== milestoneId),
+        milestones: st.milestones.filter((m) => m.id !== milestoneId),
+      }))
+
+      Promise.all(
+        affected.map((t) =>
+          api.update('tasks', t.id, { milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso }),
+        ),
+      )
+        .then(() => api.remove('milestones', milestoneId))
+        .catch((err) => {
+          set((st) => ({
+            milestones: st.milestones.some((m) => m.id === stage.id) ? st.milestones : [...st.milestones, stage],
+            checkpoints: [
+              ...st.checkpoints,
+              ...removedCps.filter((c) => !st.checkpoints.some((x) => x.id === c.id)),
+            ],
+            tasks: st.tasks.map((t) => {
+              const prevT = prevTaskById.get(t.id)
+              return prevT ? { ...t, milestone_id: prevT.milestone_id, checkpoint_id: prevT.checkpoint_id } : t
+            }),
+          }))
+          get().toast('Не удалось удалить этап: ' + err.message)
         })
     },
     async restoreTrash(entryId) {

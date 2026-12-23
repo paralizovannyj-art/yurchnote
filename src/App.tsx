@@ -21,7 +21,7 @@ export default function App() {
   useEffect(() => { init() }, [init])
 
   useEffect(() => {
-    if (!me) return
+    if (!me || !ready) return
     const h = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key.toLowerCase() === 'k' || e.code === 'KeyK')) {
         e.preventDefault()
@@ -43,7 +43,7 @@ export default function App() {
     }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
-  }, [me, open])
+  }, [me, ready, open])
 
   return (
     <>

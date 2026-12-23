@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useNavigate } from 'react-router-dom'
 import { Bell, CheckCheck, MessageSquare, Trash2, UserCheck, X } from 'lucide-react'
 import { useStore } from '../store'
-import { Avatar, useEsc, useOpenTask } from './ui'
+import { Avatar, useEsc } from './ui'
 import { relTime } from '../lib/dates'
 import { effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
 
@@ -14,7 +15,7 @@ function Popover({
   onClose: () => void
 }) {
   const { me, notifications, profiles, tasks, milestones, patch, del, toast } = useStore()
-  const { open: openTask } = useOpenTask()
+  const navigate = useNavigate()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; bottom?: number }>({ left: 12, top: 64 })
 
@@ -119,7 +120,7 @@ function Popover({
               }
               const sid = effectiveTaskStageId(task, milestones)
               if (sid) requestSwitchBoardStage(sid)
-              openTask(n.task_id)
+              navigate({ pathname: '/', search: '?task=' + encodeURIComponent(n.task_id) })
               onClose()
             }
             return (

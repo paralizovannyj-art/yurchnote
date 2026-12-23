@@ -5,7 +5,7 @@ import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } 
 import { CSS } from '@dnd-kit/utilities'
 import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
 import { useStore, byPos } from '../../store'
-import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useEsc, useOpenTask } from '../../components/ui'
+import { Avatar, ConfirmDialog, Drawer, EscGuard, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import LabelsModal from '../board/LabelsModal'
 import { uid } from '../../lib/positions'
@@ -46,11 +46,6 @@ function SortableSubtask({
       <button type="button" className="icon-btn" onClick={onDelete} title="Удалить подзадачу"><Trash2 size={14} /></button>
     </div>
   )
-}
-
-function EditEscGuard({ onExit }: { onExit: () => void }) {
-  useEsc(onExit)
-  return null
 }
 
 function Inner({
@@ -149,6 +144,7 @@ function Inner({
       const el = e.target as HTMLElement
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
+      if (document.querySelector('.lightbox-overlay, .spotlight-overlay, .notif-popover, .ctx-menu')) return
       if (e.key.toLowerCase() === 'e' || e.code === 'KeyE') {
         e.preventDefault()
         onSetEditing(true)
@@ -261,7 +257,7 @@ function Inner({
 
   return (
     <Drawer onClose={onClose}>
-      {editing && <EditEscGuard onExit={finishEditing} />}
+      {editing && <EscGuard onClose={finishEditing} />}
 
       {!editing ? (
         <div key="view" className="task-mode-body">

@@ -5,7 +5,7 @@ import {
   Check, CornerDownLeft, FilePlus2, Flag, LayoutGrid, Moon, Plus, Search, Sun, X,
 } from 'lucide-react'
 import { byPos, useStore } from '../store'
-import { Avatar, prio, useOpenTask } from './ui'
+import { Avatar, EscGuard, prio } from './ui'
 import { createTask, effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
 import { requestOpenNote } from '../lib/notesNav'
 import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } from '../lib/moodboard'
@@ -69,7 +69,6 @@ export function SpotlightModal() {
   const listRef = useRef<HTMLDivElement>(null)
 
   const navigate = useNavigate()
-  const { open: openTask } = useOpenTask()
   const [theme, toggleTheme] = useTheme()
   const {
     notes, note_folders, tasks, subtasks, columns, milestones, labels, profiles, add, me,
@@ -131,7 +130,7 @@ export function SpotlightModal() {
         created_at: now,
       })
       requestOpenNote(id)
-      navigate('/notes')
+      navigate({ pathname: '/notes', search: '' })
       close()
     }
 
@@ -166,7 +165,7 @@ export function SpotlightModal() {
         trailing: isMb ? <LayoutGrid size={13} className="muted" /> : undefined,
         run: () => {
           requestOpenNote(n.id)
-          navigate('/notes')
+          navigate({ pathname: '/notes', search: '' })
           close()
         },
       })
@@ -210,8 +209,7 @@ export function SpotlightModal() {
         trailing: assignee ? <Avatar user={assignee} size={18} /> : undefined,
         run: () => {
           if (stageId) requestSwitchBoardStage(stageId)
-          navigate('/')
-          openTask(t.id)
+          navigate({ pathname: '/', search: '?task=' + encodeURIComponent(t.id) })
           close()
         },
       })
@@ -230,8 +228,7 @@ export function SpotlightModal() {
           if (t) {
             const sid = effectiveTaskStageId(t, sortedMilestones)
             if (sid) requestSwitchBoardStage(sid)
-            navigate('/')
-            openTask(t.id, true)
+            navigate({ pathname: '/', search: '?task=' + encodeURIComponent(t.id) + '&edit=1' })
           }
           close()
         },
@@ -260,7 +257,7 @@ export function SpotlightModal() {
         icon: <Flag size={14} style={{ color: m.color }} />,
         run: () => {
           requestSwitchBoardStage(m.id)
-          navigate('/')
+          navigate({ pathname: '/', search: '' })
           close()
         },
       })),
@@ -291,7 +288,7 @@ export function SpotlightModal() {
     }
 
     return out
-  }, [open, query, notes, note_folders, tasks, subtasks, columns, milestones, labels, profiles, add, me, navigate, openTask, theme, toggleTheme])
+  }, [open, query, notes, note_folders, tasks, subtasks, columns, milestones, labels, profiles, add, me, navigate, theme, toggleTheme])
 
   useEffect(() => {
     setActiveIdx(0)
@@ -315,6 +312,7 @@ export function SpotlightModal() {
 
   return createPortal(
     <div className="spotlight-overlay" onMouseDown={close}>
+      <EscGuard onClose={close} />
       <div
         className="spotlight-modal glass"
         role="dialog"
@@ -322,11 +320,7 @@ export function SpotlightModal() {
         aria-label="Поиск Spotlight"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            close()
-          } else if (e.key === 'ArrowDown') {
+          if (e.key === 'ArrowDown') {
             e.preventDefault()
             if (items.length > 0) setActiveIdx((i) => (i + 1) % items.length)
           } else if (e.key === 'ArrowUp') {

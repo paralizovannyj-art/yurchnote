@@ -20,7 +20,7 @@ export default function MilestoneModal({
   onClose: () => void
   onCreated?: (stageId: string) => void
 }) {
-  const { milestones, checkpoints, tasks, add, patch, del, toast } = useStore()
+  const { milestones, checkpoints, tasks, add, patch, del, deleteMilestoneMoveTasks, toast } = useStore()
   const [title, setTitle] = useState(milestone?.title ?? '')
   const [description, setDescription] = useState(milestone?.description ?? '')
   const [color, setColor] = useState(milestone?.color ?? PALETTE[milestones.length % PALETTE.length])
@@ -73,10 +73,7 @@ export default function MilestoneModal({
 
   const confirmDelete = () => {
     if (!milestone || !fallbackStage) return
-    tasks
-      .filter((t) => t.milestone_id === milestone.id)
-      .forEach((t) => patch('tasks', t.id, { milestone_id: fallbackStage.id, checkpoint_id: null }))
-    del('milestones', milestone.id)
+    deleteMilestoneMoveTasks(milestone.id, fallbackStage.id)
     onClose()
   }
 

@@ -183,17 +183,12 @@ function DeleteColumnModal({
   otherCols: Col[]
   onClose: () => void
 }) {
-  const { tasks, patch, del, toast } = useStore()
+  const deleteColumnMoveTasks = useStore((s) => s.deleteColumnMoveTasks)
   const [targetId, setTargetId] = useState(otherCols[0]?.id ?? '')
 
   const confirm = () => {
     if (!targetId) return
-    const dest = otherCols.find((c) => c.id === targetId)
-    tasks
-      .filter((t) => t.column_id === col.id)
-      .forEach((t) => patch('tasks', t.id, { column_id: targetId }))
-    del('columns', col.id)
-    toast(dest ? `Задачи перенесены в «${dest.title}», колонка удалена` : `Колонка «${col.title}» удалена`)
+    deleteColumnMoveTasks(col.id, targetId)
     onClose()
   }
 
@@ -613,7 +608,7 @@ export default function BoardPage() {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       const el = e.target as HTMLElement | null
       if (el && (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable)) return
-      if (document.querySelector('.overlay, .ctx-menu, .notif-popover')) return
+      if (document.querySelector('.overlay, .spotlight-overlay, .ctx-menu, .notif-popover')) return
       if (e.key === 'ArrowLeft' && activeStageIndex > 0) {
         e.preventDefault()
         selectStage(stages[activeStageIndex - 1].id)

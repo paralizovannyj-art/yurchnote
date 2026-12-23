@@ -72,6 +72,11 @@ export function useEsc(onClose: () => void) {
   }, [])
 }
 
+export function EscGuard({ onClose }: { onClose: () => void }) {
+  useEsc(onClose)
+  return null
+}
+
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   useEsc(onClose)
   return (
