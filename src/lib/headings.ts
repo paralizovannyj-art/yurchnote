@@ -5,21 +5,8 @@ export interface DocHeading {
   pos: number
 }
 
-/** Плавно прокручивает к заголовку так, чтобы его не закрывал липкий тулбар. Свёрнутые спойлеры раскрывает. */
+/** Плавно прокручивает к заголовку так, чтобы его не закрывал липкий тулбар. */
 export function scrollToHeading(el: HTMLElement) {
-  const closed: HTMLElement[] = []
-  for (let p = el.parentElement; p; p = p.parentElement) {
-    if (p.classList.contains('doc-toggle') && !p.classList.contains('is-open')) closed.unshift(p)
-  }
-  if (closed.length > 0) {
-    closed.forEach((t) => t.querySelector<HTMLElement>('.doc-toggle-arrow')?.click())
-    setTimeout(() => scrollNow(el), 80)
-    return
-  }
-  scrollNow(el)
-}
-
-function scrollNow(el: HTMLElement) {
   let box = el.parentElement
   while (box && !(/(auto|scroll)/.test(getComputedStyle(box).overflowY) && box.scrollHeight > box.clientHeight)) {
     box = box.parentElement

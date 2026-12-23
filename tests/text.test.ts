@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest'
 import { unzipSync, strFromU8 } from 'fflate'
 import { docToMarkdown, markdownToDoc } from '../src/components/editor/markdownCodec'
 import { findMentions } from '../src/lib/mentions'
+import { noteMarkdown } from '../src/lib/legacyMoodboard'
 import { mergeText } from '../src/lib/merge'
 import { plural } from '../src/lib/plural'
 import { buildArchive } from '../src/lib/exportData'
@@ -24,9 +25,16 @@ describe('Markdown в редакторе', () => {
     'snake_case_name',
     '[[Задача]] и [[note:id|Заметка]]',
     '{red|красный} текст',
-    ':::toggle Спойлер\nвнутри\n:::',
     'Привет, @Анна Мария!',
   ])('не меняется: %j', (md) => expect(roundTrip(md)).toBe(md))
+
+  test.each([
+    [':::toggle Лор *мира*\nвнутри\n\n- [ ] x\n:::\n\nпосле', '**Лор \\*мира\\***\n\nвнутри\n\n- [ ] x\n\nпосле'],
+    [':::toggle-closed A\n:::toggle Спойлер\n```\n:::\n```\n:::\nb\n:::\nc', '**A**\n\n```\n:::\n```\n\nb\n\nc'],
+  ])('старый спойлер становится обычным текстом: %j', (md, want) => {
+    expect(roundTrip(md)).toBe(want)
+    expect(roundTrip(want)).toBe(want)
+  })
 
   test('шаблоны после первого сохранения больше не меняются', () => {
     for (const t of GAMEDEV_TEMPLATES) {
@@ -86,6 +94,19 @@ test('упоминания: длинные имена, регистр, почт�
   expect(findMentions('@Анна Мария, глянь', people)).toEqual(['2'])
   expect(findMentions('(@анна) и @Боб\\_1', people)).toEqual(['1', '3'])
   expect(findMentions('x@Анна.ру, @Аннабель, `@Анна`', people)).toEqual([])
+})
+
+test('старый мудборд становится заметкой с картинками и подписями', () => {
+  const board = (json: string) => '<!--yurchnote:moodboard-->\n' + json
+  const md = noteMarkdown(board(JSON.stringify({ version: 1, columns: 3, fit: 'cover', items: [
+    { id: '1', src: 'https://a.b/x_(1).png', caption: 'Лес *ночью* [1]', tag: 'Локации' },
+    { id: '2', src: 'https://a.b/clip.mp4', caption: '', tag: '' },
+  ] })))
+  expect(md).toBe('![Лес *ночью* 1](https://a.b/x_%281%29.png)\n\nЛес \\*ночью\\* [1] (Локации)\n\n![](https://a.b/clip.mp4)')
+  expect(markdownToDoc(md).content!.map((n) => n.type)).toEqual(['docImage', 'paragraph', 'docVideo'])
+  expect(noteMarkdown(board('{"items":[]}'))).toBe('')
+  expect(noteMarkdown(board('{"items":[{'))).toBe(board('{"items":[{'))
+  expect(noteMarkdown('обычный текст')).toBe('обычный текст')
 })
 
 test('архив содержит все данные и отдельные файлы', async () => {

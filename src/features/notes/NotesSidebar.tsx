@@ -3,12 +3,11 @@ import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import {
-  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, FolderPlus, GripVertical, LayoutGrid,
+  ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, Copy, FolderPlus, GripVertical,
   MoreHorizontal, Pencil, Pin, PinOff, Plus, Trash2,
 } from 'lucide-react'
 import { usePick } from '../../store'
 import { useEsc } from '../../components/ui'
-import { isMoodboardContent } from '../../lib/moodboard'
 import type { Note, NoteFolder } from '../../data/types'
 
 export type SidebarCtx =
@@ -53,7 +52,6 @@ export function SortableNoteItem({
       <span className="note-grip" aria-hidden><GripVertical size={11} /></span>
       <span>{note.icon}</span>
       <span className="nt">{note.title}</span>
-      {isMoodboardContent(note.content) && <span className="note-mb-badge" title="Мудборд"><LayoutGrid size={11} /></span>}
       {showPin && <Pin size={12} className="note-pin-ic" />}
       {(canMoveUp || canMoveDown) && onMove && (
         <div className="note-move-btns" onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()}>
@@ -216,7 +214,6 @@ export function SidebarContextMenu({
   allCollapsed,
   onClose,
   onCreateNoteInFolder,
-  onCreateMoodboardInFolder,
   onEditFolder,
   onMoveFolder,
   onMoveNote,
@@ -231,7 +228,6 @@ export function SidebarContextMenu({
   allCollapsed: boolean
   onClose: () => void
   onCreateNoteInFolder: (folderId: string) => void
-  onCreateMoodboardInFolder: (folderId: string) => void
   onEditFolder: (folder: NoteFolder) => void
   onMoveFolder: (folderId: string, dir: -1 | 1) => void
   onMoveNote: (noteId: string, dir: -1 | 1) => void
@@ -282,9 +278,6 @@ export function SidebarContextMenu({
       <div ref={ref} className="ctx-menu glass" role="menu" style={{ left: pos.left, top: pos.top }} onContextMenu={(e) => e.preventDefault()}>
         <button type="button" className="ctx-item" role="menuitem" onClick={() => { onCreateNoteInFolder(folder.id); onClose() }}>
           <Plus size={14} /><span>Новая заметка в папке</span>
-        </button>
-        <button type="button" className="ctx-item" role="menuitem" onClick={() => { onCreateMoodboardInFolder(folder.id); onClose() }}>
-          <LayoutGrid size={14} /><span>Новый мудборд в папке</span>
         </button>
         <button type="button" className="ctx-item" role="menuitem" onClick={() => { onEditFolder(folder); onClose() }}>
           <Pencil size={14} /><span>Изменить папку…</span>

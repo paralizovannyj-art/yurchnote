@@ -150,7 +150,6 @@
   font-weight: 500;
 }
 .route-mini-pill.on .route-mini-count { color: var(--text); opacity: 0.78; }
-.seg.sm button { padding: 2px 10px; font-size: 12px; }
 .zoom-ctrl {
   display: inline-flex;
   align-items: center;
@@ -811,20 +810,6 @@
   padding-top: 8px;
   border-top: 1px solid var(--stroke);
 }
-.col-hidden-done {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 20px 12px;
-  font-size: 12px;
-  color: var(--muted);
-  text-align: center;
-  border: 1px dashed var(--stroke);
-  border-radius: 14px;
-}
-
 /* Обновлённая минималистичная карточка задачи */
 .card-cover {
   position: relative;

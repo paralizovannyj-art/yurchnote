@@ -265,95 +265,6 @@ button.doc-callout-icon:not(:disabled):hover {
 .doc-callout-tone-btn.on { background: var(--accent-soft); }
 .doc-callout-tone-btn.danger:hover { background: rgba(255, 69, 58, 0.18); color: var(--danger); }
 
-/* ===== Сворачиваемые блоки / Спойлеры (.doc-toggle) ===== */
-.doc-toggle {
-  margin: 10px 0;
-  border-radius: 14px;
-  background: linear-gradient(180deg, var(--sheen), transparent 55%), var(--glass-soft);
-  border: 1px solid var(--stroke);
-  box-shadow: var(--highlight);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-.doc-toggle.selected {
-  border-color: var(--accent);
-  box-shadow: var(--highlight), 0 0 0 3px var(--accent-soft);
-}
-.doc-toggle-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-}
-.doc-toggle-arrow {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 7px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--muted);
-  transition: background 120ms ease, color 120ms ease;
-}
-.doc-toggle-arrow:hover {
-  background: var(--hover);
-  color: var(--text);
-}
-.doc-toggle-arrow svg {
-  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.doc-toggle.is-open .doc-toggle-arrow svg {
-  transform: rotate(90deg);
-}
-.doc-toggle-input,
-.doc-toggle-title {
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-  font-size: 14.5px;
-  font-weight: 620;
-  color: var(--text);
-  background: transparent;
-  border: 0;
-  padding: 2px 4px;
-  line-height: 1.4;
-}
-.doc-toggle-input:focus {
-  outline: none;
-}
-.doc-toggle-input::placeholder {
-  color: var(--muted);
-  opacity: 0.6;
-}
-.doc-toggle-del {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  border-radius: 7px;
-  display: inline-grid;
-  place-items: center;
-  color: var(--muted);
-  opacity: 0;
-  transition: opacity 120ms ease, background 120ms ease, color 120ms ease;
-}
-.doc-toggle:hover .doc-toggle-del,
-.doc-toggle.selected .doc-toggle-del {
-  opacity: 1;
-}
-.doc-toggle-del:hover {
-  background: rgba(255, 69, 58, 0.16);
-  color: var(--danger);
-}
-.doc-toggle-body {
-  padding: 2px 14px 12px 38px;
-  border-top: 1px solid color-mix(in srgb, var(--stroke) 70%, transparent);
-}
-.doc-toggle-body p:first-child {
-  margin-top: 8px;
-}
-.doc-toggle-body p:last-child {
-  margin-bottom: 0;
-}
-
 /* ===== Вики-ссылки между заметками (.note-ref) и Обратные ссылки (.gdd-backlinks) ===== */
 .note-ref {
   display: inline-flex;
@@ -377,14 +288,6 @@ button.doc-callout-icon:not(:disabled):hover {
   border-color: rgba(20, 184, 166, 0.6);
   transform: translateY(-0.5px);
 }
-.note-ref.moodboard {
-  background: linear-gradient(135deg, rgba(236, 72, 153, 0.16), rgba(139, 92, 246, 0.14));
-  border-color: rgba(236, 72, 153, 0.34);
-}
-.note-ref.moodboard:hover {
-  background: linear-gradient(135deg, rgba(236, 72, 153, 0.26), rgba(139, 92, 246, 0.24));
-  border-color: rgba(236, 72, 153, 0.58);
-}
 .note-ref.missing {
   background: transparent;
   border: 1px dashed var(--stroke);
@@ -398,10 +301,6 @@ button.doc-callout-icon:not(:disabled):hover {
 .note-ref-ic {
   font-size: 0.95em;
   line-height: 1;
-}
-.note-ref-mb {
-  opacity: 0.72;
-  flex: none;
 }
 
 .gdd-backlinks {

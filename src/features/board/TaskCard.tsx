@@ -14,13 +14,11 @@ export default memo(function TaskCard({
   onOpen,
   overlay,
   showCovers = true,
-  showStage = false,
 }: {
   task: Task
   onOpen: (id: string) => void
   overlay?: boolean
   showCovers?: boolean
-  showStage?: boolean
 }) {
   const { profiles, labels, columns, milestones, checkpoints } = usePick('profiles', 'labels', 'columns', 'milestones', 'checkpoints')
   // Подписываемся на числа, а не на списки: чужие подзадачи и комментарии карточку не касаются
@@ -130,18 +128,12 @@ export default memo(function TaskCard({
         </div>
       )}
 
-      {(tl.length > 0 || cp || (showStage && stage)) && (
+      {(tl.length > 0 || cp) && (
         <div className="card-top">
           <div className="card-labels">
             {tl[0] && <LabelChip label={tl[0]} />}
             {tl.length > 1 && <span className="chip-more">+{tl.length - 1}</span>}
           </div>
-          {!cp && showStage && stage && (
-            <span className="card-stage" title={stage.title}>
-              <span className="dot" style={{ background: stage.color }} />
-              <span>{stage.title}</span>
-            </span>
-          )}
           {cp && (
             <span className="card-stage" title={stage ? `${stage.title} · ${cp.title}` : cp.title}>
               <Diamond size={9} style={{ color: stage?.color ?? 'var(--accent)', flex: 'none' }} />

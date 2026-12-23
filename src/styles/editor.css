@@ -56,27 +56,10 @@
 .gdd-page.wide {
   max-width: 100%;
 }
-.gdd-page.moodboard {
-  max-width: 1140px;
-}
 /* Список заметок свёрнут: полотно забирает его место */
 .gdd-page.roomy {
   max-width: 1064px;
 }
-.gdd-page.moodboard.roomy {
-  max-width: 1444px;
-}
-.gdd-page.moodboard.wide {
-  max-width: 100%;
-}
-.note-mb-badge {
-  display: inline-grid;
-  place-items: center;
-  color: var(--muted);
-  opacity: 0.72;
-  flex: none;
-}
-
 .gdd-hero {
   display: flex;
   align-items: center;
@@ -274,6 +257,7 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
 }
 .rt-btn:hover { background: var(--hover); color: var(--text); }
 .rt-btn.on { background: var(--accent-soft); color: var(--accent); }
+.rt-btn[aria-disabled='true'] { opacity: 0.35; background: none; color: var(--muted); cursor: default; }
 .rt-sep {
   width: 1px;
   height: 16px;
@@ -398,7 +382,8 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
-.doc-img-block.selected .doc-img-frame {
+/* Без фокуса выделение не показываем: заметку только открыли, на картинку ещё не нажимали */
+.ProseMirror-focused .doc-img-block.selected .doc-img-frame {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft), 0 10px 28px rgba(0, 0, 0, 0.28);
 }
@@ -443,11 +428,13 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   background: rgba(16, 16, 24, 0.78);
   border: 1px solid rgba(255, 255, 255, 0.18);
   opacity: 0;
+  pointer-events: none;
   transition: opacity 140ms ease;
 }
-.doc-img-frame:hover .doc-img-tools,
-.doc-img-block.selected .doc-img-tools {
+.doc-video-frame:hover .doc-img-tools,
+.ProseMirror-focused .doc-img-block.selected .doc-img-tools {
   opacity: 1;
+  pointer-events: auto;
 }
 .doc-img-btn {
   height: 22px;
@@ -483,11 +470,13 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   cursor: ew-resize;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 140ms ease;
 }
-.doc-img-frame:hover .doc-img-resize,
-.doc-img-block.selected .doc-img-resize {
+.doc-video-frame:hover .doc-img-resize,
+.ProseMirror-focused .doc-img-block.selected .doc-img-resize {
   opacity: 1;
+  pointer-events: auto;
 }
 .doc-video-frame {
   width: min(100%, 560px);
@@ -504,7 +493,7 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   margin: 10px 0;
   user-select: none;
 }
-.doc-audio-block.selected .glass-audio {
+.ProseMirror-focused .doc-audio-block.selected .glass-audio {
   border-color: var(--accent);
   box-shadow: var(--highlight), 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(0, 0, 0, 0.18);
 }

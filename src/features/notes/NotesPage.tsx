@@ -9,13 +9,13 @@ import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
 import { stripNoteSyntax } from '../../lib/textColors'
 import {
-  ChevronDown, ChevronRight, FolderPlus, LayoutGrid, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search,
+  ChevronDown, ChevronRight, FolderPlus, PanelLeftClose, PanelLeftOpen, Pin, Plus, Search,
 } from 'lucide-react'
 import { usePick, useStore, byPos } from '../../store'
 import { EmptyState } from '../../components/ui'
 import { posBetween, uid } from '../../lib/positions'
 import { OPEN_NOTE_EVENT, consumePendingNoteId } from '../../lib/notesNav'
-import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } from '../../lib/moodboard'
+import { noteMarkdown } from '../../lib/legacyMoodboard'
 import { DeleteFolderModal, FolderModal } from './FolderModal'
 import type { Note, NoteFolder } from '../../data/types'
 import { NoteEditor } from './NoteEditor'
@@ -127,7 +127,7 @@ export default function NotesPage() {
         const matchesFilter =
           !folderFilter ||
           (folderFilter === '__none__' ? fid === null : fid === folderFilter)
-        const searchableBody = isMoodboardContent(n.content) ? moodboardSearchText(n.content) : unescapeMarkdown(stripNoteSyntax(n.content))
+        const searchableBody = unescapeMarkdown(stripNoteSyntax(noteMarkdown(n.content)))
         const matchesQuery =
           !query ||
           (n.title + ' ' + searchableBody + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
@@ -163,7 +163,7 @@ export default function NotesPage() {
 
   const current = notes.find((n) => n.id === sel) ?? filtered[0]
 
-  const createNote = (folderId?: string | null, kind: 'doc' | 'moodboard' = 'doc') => {
+  const createNote = (folderId?: string | null) => {
     const targetId = folderId !== undefined
       ? folderId
       : (folderFilter && folderFilter !== '__none__' ? folderFilter : folders[0]?.id ?? null)
@@ -172,12 +172,11 @@ export default function NotesPage() {
     const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
     const now = new Date().toISOString()
     const id = uid()
-    const isMb = kind === 'moodboard'
     add('notes', {
       id,
-      title: isMb ? 'Новый мудборд' : 'Без названия',
-      content: isMb ? createEmptyMoodboardContent() : '',
-      icon: isMb ? '🖼️' : (folderObj?.icon ?? '📄'),
+      title: 'Без названия',
+      content: '',
+      icon: folderObj?.icon ?? '📄',
       folder_id: folderObj?.id ?? null,
       pinned: false,
       position: nextPos,
@@ -361,9 +360,6 @@ export default function NotesPage() {
         <h1>Заметки</h1>
         <button type="button" className="btn" onClick={() => setFolderModal({ folder: null })}>
           <FolderPlus size={15} />Папка
-        </button>
-        <button type="button" className="btn" onClick={() => createNote(undefined, 'moodboard')}>
-          <LayoutGrid size={15} />Мудборд
         </button>
         <button type="button" className="btn primary" onClick={() => createNote()}>
           <Plus size={15} />Заметка
@@ -586,8 +582,7 @@ export default function NotesPage() {
           folders={folders}
           allCollapsed={allCollapsed}
           onClose={() => setCtx(null)}
-          onCreateNoteInFolder={(fid) => createNote(fid, 'doc')}
-          onCreateMoodboardInFolder={(fid) => createNote(fid, 'moodboard')}
+          onCreateNoteInFolder={(fid) => createNote(fid)}
           onEditFolder={(f) => setFolderModal({ folder: f })}
           onMoveFolder={moveFolderOrder}
           onMoveNote={moveNoteOrder}

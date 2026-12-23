@@ -9,20 +9,20 @@ import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
 import { stripNoteSyntax } from '../../lib/textColors'
 import {
-  Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Image, Plus, Search, Tag, X,
+  Check, ChevronLeft, ChevronRight, Diamond, Image, Plus, Search, Tag, X,
 } from 'lucide-react'
-import { usePick, useStore, byPos } from '../../store'
+import { usePick, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
 import {
   SELECT_STAGE_EVENT, effectiveTaskStageId, getStoredActiveStageId, resolveFallbackStageId,
   setStoredActiveStageId,
 } from '../../lib/tasks'
-import { Avatar, PRIORITIES, useOpenTask } from '../../components/ui'
+import { Avatar, useOpenTask } from '../../components/ui'
 import LabelsModal from './LabelsModal'
 import MilestoneModal from './MilestoneModal'
 import ProjectRoute from './ProjectRoute'
 import TaskCard from './TaskCard'
-import type { Column as Col, Milestone, Priority, Task } from '../../data/types'
+import type { Column as Col, Milestone, Task } from '../../data/types'
 import { AddColumnSlot, Column, ColumnMenu, DeleteColumnModal } from './BoardColumn'
 
 const COVERS_STORAGE_KEY = 'yurchnote-board-covers'
@@ -81,7 +81,6 @@ function StageSwitcherTab({
 
 export default function BoardPage() {
   const { columns, tasks, profiles, labels, milestones, checkpoints, patch, deleteColumnMoveTasks, toast } = usePick('columns', 'tasks', 'profiles', 'labels', 'milestones', 'checkpoints', 'patch', 'deleteColumnMoveTasks', 'toast')
-  const me = useStore((s) => s.me)
   const { open } = useOpenTask()
   // useOpenTask отдаёт новую функцию на каждый рендер, а карточкам нужна постоянная
   const openRef = useRef(open)
@@ -93,16 +92,12 @@ export default function BoardPage() {
   const [stageDir, setStageDir] = useState<1 | -1>(1)
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null)
   const [assignee, setAssignee] = useState('')
-  /** Мои задачи со всех этапов сразу */
-  const [mine, setMine] = useState(false)
-  const [priority, setPriority] = useState<'' | Priority>('')
   const [labelFilter, setLabelFilter] = useState('')
   const [labelsModalOpen, setLabelsModalOpen] = useState(false)
   const [colMenu, setColMenu] = useState<{ colId: string; x: number; y: number } | null>(null)
   const [renamingColId, setRenamingColId] = useState<string | null>(null)
   const [addTriggers, setAddTriggers] = useState<Record<string, number>>({})
   const [deletingCol, setDeletingCol] = useState<Col | null>(null)
-  const [hideDone, setHideDone] = useState(false)
   const [showCovers, setShowCovers] = useState<boolean>(() => {
     try {
       return localStorage.getItem(COVERS_STORAGE_KEY) !== '0'
@@ -186,7 +181,6 @@ export default function BoardPage() {
   }
 
   const selectStage = useCallback((nextId: string) => {
-    setMine(false)
     if (nextId === activeStageId) {
       setSelectedCpId(null)
       return
@@ -276,19 +270,14 @@ export default function BoardPage() {
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase()
     return tasks.filter((t) => {
-      if (mine) {
-        if (t.assignee_id !== me?.id) return false
-      } else {
-        if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
-        if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
-      }
+      if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
+      if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
       if (query && !(t.title + ' ' + unescapeMarkdown(stripNoteSyntax(t.description))).toLowerCase().includes(query)) return false
-      if (!mine && assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
-      if (priority && t.priority !== priority) return false
+      if (assignee && t.assignee_id !== assignee) return false
       if (labelFilter && !t.label_ids.includes(labelFilter)) return false
       return true
     })
-  }, [tasks, stages, activeStageId, selectedCpId, q, mine, me?.id, assignee, priority, labelFilter])
+  }, [tasks, stages, activeStageId, selectedCpId, q, assignee, labelFilter])
 
   const byCol = (id: string) => filtered.filter((t) => t.column_id === id).sort(byPos)
   const allInCol = (id: string) => tasks.filter((t) => t.column_id === id).sort(byPos)
@@ -296,10 +285,9 @@ export default function BoardPage() {
   const newTaskDefaults = useMemo<Partial<Task>>(() => ({
     milestone_id: activeStageId,
     ...(selectedCpId ? { checkpoint_id: selectedCpId } : {}),
-    ...(mine && me ? { assignee_id: me.id } : assignee && assignee !== 'none' ? { assignee_id: assignee } : {}),
-    ...(priority ? { priority } : {}),
+    ...(assignee ? { assignee_id: assignee } : {}),
     ...(labelFilter ? { label_ids: [labelFilter] } : {}),
-  }), [activeStageId, selectedCpId, mine, me, assignee, priority, labelFilter])
+  }), [activeStageId, selectedCpId, assignee, labelFilter])
 
   const commitTaskOrder = (
     taskId: string,
@@ -430,15 +418,8 @@ export default function BoardPage() {
         orderedIds = [...without.slice(0, index), a.id, ...without.slice(index)]
       }
     }
-    const extraPatch = !mine && !a.milestone_id && activeStageId ? { milestone_id: activeStageId } : undefined
+    const extraPatch = !a.milestone_id && activeStageId ? { milestone_id: activeStageId } : undefined
     commitTaskOrder(a.id, targetCol, orderedIds, index, full, extraPatch)
-    if (hideDone) {
-      const prevCol = columns.find((c) => c.id === a.column_id)
-      const nextCol = columns.find((c) => c.id === targetCol)
-      if (prevCol && !prevCol.is_done && nextCol?.is_done) {
-        toast('Задача отмечена готовой')
-      }
-    }
   }
 
   return (
@@ -452,13 +433,12 @@ export default function BoardPage() {
     >
       <div className="workspace">
         <ProjectRoute
-          activeStageId={mine ? null : activeStageId}
+          activeStageId={activeStageId}
           selectedCpId={selectedCpId}
           isDraggingTask={isDraggingTask}
           onSelectStage={selectStage}
           onSelectCp={(nextStageId, cpId) => {
             if (nextStageId !== activeStageId) selectStage(nextStageId)
-            setMine(false)
             setSelectedCpId(cpId)
           }}
           onAddStage={() => setEditingStage('new')}
@@ -486,7 +466,7 @@ export default function BoardPage() {
                   <StageSwitcherTab
                     key={m.id}
                     stage={m}
-                    active={!mine && m.id === activeStageId}
+                    active={m.id === activeStageId}
                     totalTasks={taskCountByStage.get(m.id) ?? 0}
                     isDraggingTask={isDraggingTask}
                     onSelect={() => selectStage(m.id)}
@@ -538,42 +518,27 @@ export default function BoardPage() {
             <input
               data-search
               className="input"
-              placeholder={mine ? 'Поиск в моих задачах ( / )' : activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
+              placeholder={activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
 
           <div className="avatar-filter" role="group" aria-label="Фильтр по исполнителю">
-            <button
-              type="button"
-              className={'filter-chip' + (mine ? ' on' : '')}
-              aria-pressed={mine}
-              onClick={() => { setMine((v) => !v); setAssignee(''); setSelectedCpId(null) }}
-              title="Мои задачи со всех этапов"
-            >
-              Мои задачи
-            </button>
-            <button type="button" className={'filter-chip' + (!mine && !assignee ? ' on' : '')} onClick={() => { setMine(false); setAssignee('') }}>Все</button>
+            <button type="button" className={'filter-chip' + (!assignee ? ' on' : '')} onClick={() => setAssignee('')}>Все</button>
             {profiles.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 className={'avatar-pill' + (assignee === p.id ? ' on' : '')}
-                onClick={() => { setMine(false); setAssignee(assignee === p.id ? '' : p.id) }}
+                onClick={() => setAssignee(assignee === p.id ? '' : p.id)}
                 title={p.name}
               >
                 <Avatar user={p} size={20} />
                 <span>{p.name}</span>
               </button>
             ))}
-            <button type="button" className={'filter-chip' + (assignee === 'none' ? ' on' : '')} onClick={() => { setMine(false); setAssignee(assignee === 'none' ? '' : 'none') }}>Без исп.</button>
           </div>
-
-          <select className="select inline" value={priority} onChange={(e) => setPriority(e.target.value as '' | Priority)}>
-            <option value="">Любой приоритет</option>
-            {PRIORITIES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-          </select>
 
           <div className="board-right-toggles">
             <button
@@ -614,15 +579,6 @@ export default function BoardPage() {
               <Image size={13} />
               <span>Обложки</span>
             </button>
-            <button
-              type="button"
-              className={'filter-chip' + (hideDone ? ' on' : '')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setHideDone((h) => !h)}
-            >
-              {hideDone ? <Eye size={13} /> : <EyeOff size={13} />}
-              {hideDone ? 'Показать готовые' : 'Скрыть готовые'}
-            </button>
           </div>
         </div>
 
@@ -630,26 +586,21 @@ export default function BoardPage() {
           <SortableContext items={cols.map((c) => 'sort-col:' + c.id)} strategy={horizontalListSortingStrategy}>
             <div className="board" style={{ ['--stage-dir' as string]: stageDir }}>
               {cols.map((c, idx) => {
-                const colTasks = byCol(c.id)
                 return (
                   <Column
                     key={c.id}
                     col={c}
                     colIndex={idx}
-                    tasks={hideDone && c.is_done ? [] : colTasks}
-                    hiddenDoneCount={colTasks.length}
-                    hideDone={hideDone}
+                    tasks={byCol(c.id)}
                     showCovers={showCovers}
                     renaming={renamingColId === c.id}
                     addTrigger={addTriggers[c.id] ?? 0}
                     onStartRename={() => setRenamingColId(c.id)}
                     onStopRename={() => setRenamingColId((cur) => (cur === c.id ? null : cur))}
                     onOpenMenu={(x, y) => setColMenu({ colId: c.id, x, y })}
-                    onShowDone={() => setHideDone(false)}
                     onOpen={openTask}
-                    showStage={mine}
                     defaults={newTaskDefaults}
-                    stageKey={mine ? 'mine' : activeStageId ?? 'empty'}
+                    stageKey={activeStageId ?? 'empty'}
                     isOverCol={overColId === c.id}
                   />
                 )

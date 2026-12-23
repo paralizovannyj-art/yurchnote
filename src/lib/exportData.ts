@@ -1,7 +1,7 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { useStore, byPos } from '../store'
 import { SOFT_TABLES, TABLES, type Snapshot, type Task } from '../data/types'
-import { isMoodboardContent, parseMoodboard } from './moodboard'
+import { noteMarkdown } from './legacyMoodboard'
 
 const PRIORITY = { low: 'Низкий', medium: 'Средний', high: 'Высокий', urgent: 'Срочно' } as const
 
@@ -10,13 +10,6 @@ function fileName(raw: string, fallback: string): string {
   const clean = raw.replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80).replace(/[. ]+$/, '')
   if (!clean) return fallback
   return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(clean) ? clean + '_' : clean
-}
-
-function noteBody(content: string): string {
-  if (!isMoodboardContent(content)) return content
-  return parseMoodboard(content).items
-    .map((it) => `![${it.caption}](${it.src})` + (it.tag ? `\n\n_${it.tag}_` : ''))
-    .join('\n\n')
 }
 
 function taskBody(t: Task, s: Snapshot): string {
@@ -113,7 +106,7 @@ export async function buildArchive(
   }
   for (const n of [...s.notes].sort(byPos)) {
     const folder = s.note_folders.find((f) => f.id === n.folder_id)
-    put('Заметки/' + fileName(folder?.name ?? '', 'Без папки'), n.title, `# ${n.title}\n\n${noteBody(n.content)}\n`)
+    put('Заметки/' + fileName(folder?.name ?? '', 'Без папки'), n.title, `# ${n.title}\n\n${noteMarkdown(n.content)}\n`)
   }
   for (const t of [...s.tasks].sort(byPos)) {
     const column = s.columns.find((c) => c.id === t.column_id)

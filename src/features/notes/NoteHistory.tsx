@@ -4,7 +4,7 @@ import { api } from '../../data'
 import { useStore } from '../../store'
 import { Avatar, MarkdownView, Modal } from '../../components/ui'
 import { relTime } from '../../lib/dates'
-import { isMoodboardContent, parseMoodboard } from '../../lib/moodboard'
+import { noteMarkdown } from '../../lib/legacyMoodboard'
 import type { NoteVersion } from '../../data/types'
 
 export function NoteHistory({ noteId, onRestore, onClose }: {
@@ -53,9 +53,7 @@ export function NoteHistory({ noteId, onRestore, onClose }: {
             })}
           </div>
           <div className="history-preview md">
-            {isMoodboardContent(sel.content)
-              ? <p className="muted">Мудборд, картинок: {parseMoodboard(sel.content).items.length}</p>
-              : <MarkdownView>{sel.content}</MarkdownView>}
+            <MarkdownView>{noteMarkdown(sel.content)}</MarkdownView>
           </div>
         </div>
       )}

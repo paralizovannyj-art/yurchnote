@@ -2,13 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import {
-  Check, CornerDownLeft, FilePlus2, Flag, LayoutGrid, Moon, Plus, Search, Sun, X,
+  Check, CornerDownLeft, FilePlus2, Flag, Moon, Plus, Search, Sun, X,
 } from 'lucide-react'
 import { byPos, usePick } from '../store'
 import { Avatar, EscGuard, prio } from './ui'
 import { createTask, effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
 import { requestOpenNote } from '../lib/notesNav'
-import { createEmptyMoodboardContent, isMoodboardContent, moodboardSearchText } from '../lib/moodboard'
+import { noteMarkdown } from '../lib/legacyMoodboard'
 import { uid } from '../lib/positions'
 import { useTheme } from '../lib/theme'
 import { unescapeMarkdown } from '../lib/markdownText'
@@ -109,16 +109,15 @@ export function SpotlightModal() {
       subtasksByTask.set(s.task_id, arr)
     }
 
-    const createNewNote = (kind: 'doc' | 'moodboard') => {
+    const createNewNote = () => {
       const now = new Date().toISOString()
       const id = uid()
       const maxPos = notes.reduce((acc, n) => Math.max(acc, n.position ?? 0), 0)
-      const isMb = kind === 'moodboard'
       add('notes', {
         id,
-        title: isMb ? 'Новый мудборд' : 'Без названия',
-        content: isMb ? createEmptyMoodboardContent() : '',
-        icon: isMb ? '🖼️' : '📄',
+        title: 'Без названия',
+        content: '',
+        icon: '📄',
         folder_id: null,
         pinned: false,
         position: maxPos + 1,
@@ -135,33 +134,31 @@ export function SpotlightModal() {
 
     const out: SpotlightItem[] = []
 
-    // 1. Notes & Moodboards
+    // 1. Notes
     const matchedNotes = notes
       .map((n) => {
-        const isMb = isMoodboardContent(n.content)
         const folder = n.folder_id ? folderById.get(n.folder_id) : undefined
-        const bodyText = isMb ? moodboardSearchText(n.content) : stripMarkdown(n.content)
+        const bodyText = stripMarkdown(noteMarkdown(n.content))
         const titleHit = !q || n.title.toLowerCase().includes(q)
         const folderHit = !!q && (folder?.name ?? '').toLowerCase().includes(q)
         const bodyHit = !!q && bodyText.toLowerCase().includes(q)
         if (!titleHit && !folderHit && !bodyHit) return null
         const score = !q ? (n.pinned ? 2 : 1) : titleHit ? 3 : folderHit ? 2 : 1
-        return { n, isMb, folder, bodyText, bodyHit, score }
+        return { n, folder, bodyText, bodyHit, score }
       })
       .filter((x): x is NonNullable<typeof x> => x !== null)
       .sort((a, b) => b.score - a.score || b.n.updated_at.localeCompare(a.n.updated_at))
       .slice(0, q ? 8 : 5)
 
-    for (const { n, isMb, folder, bodyText, bodyHit } of matchedNotes) {
+    for (const { n, folder, bodyText, bodyHit } of matchedNotes) {
       out.push({
         id: 'note:' + n.id,
         section: 'notes',
         title: n.title,
-        subtitle: bodyHit ? buildSnippet(bodyText, q) : (folder?.name ?? (isMb ? 'Мудборд' : 'Без папки')),
-        badge: isMb ? 'Мудборд' : folder?.name,
+        subtitle: bodyHit ? buildSnippet(bodyText, q) : (folder?.name ?? 'Без папки'),
+        badge: folder?.name,
         badgeColor: folder?.color,
-        icon: <span className="spotlight-emoji">{n.icon || (isMb ? '🖼️' : '📄')}</span>,
-        trailing: isMb ? <LayoutGrid size={13} className="muted" /> : undefined,
+        icon: <span className="spotlight-emoji">{n.icon || '📄'}</span>,
         run: () => {
           requestOpenNote(n.id)
           navigate({ pathname: '/notes', search: '' })
@@ -238,15 +235,7 @@ export function SpotlightModal() {
         subtitle: 'Создать страницу диздока',
         keywords: 'новая заметка диздок создать note doc',
         icon: <FilePlus2 size={14} />,
-        run: () => createNewNote('doc'),
-      },
-      {
-        id: 'act:new-moodboard',
-        title: 'Новый мудборд',
-        subtitle: 'Создать галерею референсов',
-        keywords: 'новый мудборд референсы галерея moodboard',
-        icon: <LayoutGrid size={14} />,
-        run: () => createNewNote('moodboard'),
+        run: createNewNote,
       },
       ...sortedMilestones.map((m) => ({
         id: 'act:stage:' + m.id,
@@ -337,7 +326,7 @@ export function SpotlightModal() {
           <input
             ref={inputRef}
             className="spotlight-input"
-            placeholder="Поиск заметок, текста диздока, мудбордов и задач…"
+            placeholder="Поиск заметок, текста диздока и задач…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -355,7 +344,7 @@ export function SpotlightModal() {
           ) : (
             items.map((item, idx) => (
               <div key={item.id}>
-                {idx === firstNotesIdx && <div className="spotlight-group">Заметки и мудборды</div>}
+                {idx === firstNotesIdx && <div className="spotlight-group">Заметки</div>}
                 {idx === firstTasksIdx && <div className="spotlight-group">Задачи</div>}
                 {idx === firstActionsIdx && <div className="spotlight-group">Быстрые действия</div>}
                 <button

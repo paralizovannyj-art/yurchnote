@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useRef, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Mark, Node, mergeAttributes, type Editor } from '@tiptap/core'
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type NodeViewProps } from '@tiptap/react'
-import { Check, ChevronRight, LayoutGrid, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react'
+import { Check, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react'
 import { usePick } from '../../store'
 import { prio, useOpenTask } from '../ui'
 import { createTask } from '../../lib/tasks'
 import { requestOpenNote } from '../../lib/notesNav'
-import { isMoodboardContent } from '../../lib/moodboard'
 import { uid } from '../../lib/positions'
 import { openLightbox } from '../ImageLightbox'
 import { GlassAudioPlayer, GlassVideoPlayer } from '../MediaPlayers'
@@ -15,6 +14,15 @@ import { TocList } from '../TocList'
 import { isTextColor } from '../../lib/textColors'
 import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import type { CalloutVariant } from './markdownCodec'
+
+/** Блоки сами не перерисовываются при переключении «чтение — правка»: setEditable только шлёт update. */
+function useEditable(editor: Editor): boolean {
+  const subscribe = useCallback((cb: () => void) => {
+    editor.on('update', cb)
+    return () => { editor.off('update', cb) }
+  }, [editor])
+  return useSyncExternalStore(subscribe, () => editor.isEditable)
+}
 
 export function extractHeadings(editor: Editor): DocHeading[] {
   const out: DocHeading[] = []
@@ -53,6 +61,7 @@ export const TextColor = Mark.create({
 })
 
 function DocTocView({ deleteNode, selected, editor }: NodeViewProps) {
+  const editable = useEditable(editor)
   const headings = useEditorState({ editor, selector: ({ editor: ed }) => extractHeadings(ed) })
   return (
     <NodeViewWrapper className={'doc-toc' + (selected ? ' selected' : '')} contentEditable={false}>
@@ -63,7 +72,7 @@ function DocTocView({ deleteNode, selected, editor }: NodeViewProps) {
           if (dom instanceof HTMLElement) scrollToHeading(dom)
         }}
       />
-      {editor.isEditable && (
+      {editable && (
         <button type="button" className="doc-toc-del" onClick={deleteNode} title="Удалить оглавление" aria-label="Удалить оглавление">
           <Trash2 size={12} />
         </button>
@@ -108,7 +117,7 @@ function DocImageView({ node, updateAttributes, deleteNode, selected, editor }: 
     uploading: boolean
   }
   const imgRef = useRef<HTMLImageElement>(null)
-  const editable = editor.isEditable
+  const editable = useEditable(editor)
 
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -253,7 +262,7 @@ function DocVideoView({ node, updateAttributes, deleteNode, selected, editor }: 
     uploading: boolean
   }
   const frameRef = useRef<HTMLDivElement>(null)
-  const editable = editor.isEditable
+  const editable = useEditable(editor)
 
   const startResize = (e: ReactPointerEvent<HTMLDivElement>) => {
     e.preventDefault()
@@ -371,7 +380,7 @@ function DocAudioView({ node, deleteNode, selected, editor }: NodeViewProps) {
     alt: string
     uploading: boolean
   }
-  const editable = editor.isEditable
+  const editable = useEditable(editor)
 
   return (
     <NodeViewWrapper className={'doc-audio-block' + (selected ? ' selected' : '') + (uploading ? ' uploading' : '')}>
@@ -415,7 +424,7 @@ export const DocAudio = Node.create({
 })
 
 function DocTableView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
-  const editable = editor.isEditable
+  const editable = useEditable(editor)
   const wrapRef = useRef<HTMLDivElement>(null)
   const rawHeaders = Array.isArray(node.attrs.headers) ? (node.attrs.headers as string[]) : ['Параметр', 'Значение', 'Заметка']
   const headers = rawHeaders.length > 0 ? rawHeaders : ['Параметр', 'Значение']
@@ -647,7 +656,7 @@ export const DocTable = Node.create({
 })
 
 function DocCalloutView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
-  const editable = editor.isEditable
+  const editable = useEditable(editor)
   const rawVariant = String(node.attrs.variant ?? 'idea') as CalloutVariant
   const variant: CalloutVariant = CALLOUT_META[rawVariant] ? rawVariant : 'idea'
   const meta = CALLOUT_META[variant]
@@ -727,115 +736,6 @@ export const DocCallout = Node.create({
   },
 })
 
-function DocToggleView({ node, updateAttributes, deleteNode, selected, editor }: NodeViewProps) {
-  const editable = editor.isEditable
-  const attrOpen = node.attrs.open !== false
-  const summary = String(node.attrs.summary ?? '')
-  const [localOpen, setLocalOpen] = useState(attrOpen)
-
-  useEffect(() => {
-    setLocalOpen(attrOpen)
-  }, [attrOpen])
-
-  const isOpen = editable ? attrOpen : localOpen
-
-  const toggleOpen = () => {
-    if (editable) updateAttributes({ open: !attrOpen })
-    else setLocalOpen((v) => !v)
-  }
-
-  return (
-    <NodeViewWrapper className={'doc-toggle' + (isOpen ? ' is-open' : '') + (selected ? ' selected' : '')}>
-      <div
-        className="doc-toggle-head"
-        contentEditable={false}
-        onMouseDown={(e) => {
-          if ((e.target as HTMLElement).tagName !== 'INPUT') e.stopPropagation()
-        }}
-      >
-        <button
-          type="button"
-          className="doc-toggle-arrow"
-          onClick={toggleOpen}
-          title={isOpen ? 'Свернуть блок' : 'Развернуть блок'}
-          aria-expanded={isOpen}
-        >
-          <ChevronRight size={15} />
-        </button>
-
-        {editable ? (
-          <input
-            className="doc-toggle-input"
-            value={summary}
-            placeholder="Заголовок спойлера…"
-            onChange={(e) => updateAttributes({ summary: e.target.value })}
-            onMouseDown={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => {
-              e.stopPropagation()
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                if (!attrOpen) updateAttributes({ open: true })
-                ;(e.currentTarget as HTMLInputElement).blur()
-              }
-            }}
-          />
-        ) : (
-          <button type="button" className="doc-toggle-title" onClick={toggleOpen}>
-            {summary || 'Спойлер'}
-          </button>
-        )}
-
-        {editable && (
-          <button
-            type="button"
-            className="doc-toggle-del"
-            onClick={deleteNode}
-            title="Удалить спойлер"
-          >
-            <Trash2 size={12} />
-          </button>
-        )}
-      </div>
-
-      <div className="doc-toggle-body" style={isOpen ? undefined : { display: 'none' }}>
-        <NodeViewContent className="doc-toggle-content" />
-      </div>
-    </NodeViewWrapper>
-  )
-}
-
-export const DocToggle = Node.create({
-  name: 'docToggle',
-  group: 'block',
-  content: 'block+',
-  defining: true,
-
-  addAttributes() {
-    return {
-      summary: { default: 'Спойлер' },
-      open: { default: true },
-    }
-  },
-
-  parseHTML() {
-    return [{ tag: 'div[data-doc-toggle]' }]
-  },
-
-  renderHTML({ HTMLAttributes }) {
-    return ['div', mergeAttributes({ 'data-doc-toggle': '' }, HTMLAttributes), 0]
-  },
-
-  addNodeView() {
-    return ReactNodeViewRenderer(DocToggleView, {
-      stopEvent: ({ event }) => {
-        const t = event.target as HTMLElement | null
-        return !!t?.closest('.doc-toggle-head')
-      },
-    })
-  },
-})
-
 function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
   const noteId = String(node.attrs.noteId ?? '').trim()
   const title = String(node.attrs.title ?? '').trim()
@@ -848,13 +748,12 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
     (title ? notes.find((n) => n.title.trim().toLowerCase() === title.toLowerCase()) : undefined)
 
   if (found) {
-    const isMb = isMoodboardContent(found.content)
     const folder = found.folder_id ? note_folders.find((f) => f.id === found.folder_id) : undefined
     return (
       <NodeViewWrapper as="span" className="doc-taskref-wrap">
         <button
           type="button"
-          className={'note-ref' + (isMb ? ' moodboard' : '')}
+          className="note-ref"
           contentEditable={false}
           title={folder ? `${found.title} · Папка: ${folder.name}` : found.title}
           onClick={(e) => {
@@ -865,9 +764,8 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
             navigate('/notes')
           }}
         >
-          <span className="note-ref-ic">{found.icon || (isMb ? '🖼️' : '📄')}</span>
+          <span className="note-ref-ic">{found.icon || '📄'}</span>
           <span>{found.title}</span>
-          {isMb && <LayoutGrid size={11} className="note-ref-mb" />}
         </button>
       </NodeViewWrapper>
     )

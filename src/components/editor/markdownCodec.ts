@@ -275,6 +275,16 @@ function parseList(lines: string[], from: number): { node: JSONContent; next: nu
   return { node: { type: first.kind === 'task' ? 'taskList' : 'bulletList', content: items }, next: i }
 }
 
+export const LEGACY_TOGGLE_END_RE = /^\s*:::\s*$/
+
+/** Название спойлера из старых записей (`:::toggle Название`), '' для названия по умолчанию, null для прочих строк. */
+export function legacyToggleTitle(line: string): string | null {
+  const m = line.match(/^\s*:::toggle(?:-closed)?(?:\s+(.*))?$/i)
+  if (!m) return null
+  const title = (m[1] ?? '').trim()
+  return title === 'Спойлер' || title === 'Сворачиваемый блок' ? '' : title
+}
+
 export function markdownToDoc(md: string): JSONContent {
   if (!md || !md.trim()) {
     return { type: 'doc', content: [{ type: 'paragraph' }] }
@@ -282,6 +292,7 @@ export function markdownToDoc(md: string): JSONContent {
 
   const lines = md.replace(/\r\n/g, '\n').split('\n')
   const blocks: JSONContent[] = []
+  let toggleDepth = 0
   let i = 0
 
   while (i < lines.length) {
@@ -313,38 +324,17 @@ export function markdownToDoc(md: string): JSONContent {
       continue
     }
 
-    // Collapsible toggle block (:::toggle Summary ... :::)
-    const toggleOpen = line.match(/^\s*:::(toggle(?:-closed)?)(?:\s+(.*))?$/i)
-    if (toggleOpen) {
-      const open = !toggleOpen[1].toLowerCase().endsWith('-closed')
-      const summary = (toggleOpen[2] ?? '').trim() || 'Спойлер'
-      const innerLines: string[] = []
-      let depth = 1
-      let innerFence: string | null = null
+    // Старый спойлер: обёртка убирается, название и содержимое остаются обычным текстом
+    const title = legacyToggleTitle(line)
+    if (title !== null) {
+      toggleDepth++
+      if (title) blocks.push({ type: 'paragraph', content: [{ type: 'text', text: title, marks: [{ type: 'bold' }] }] })
       i++
-      while (i < lines.length && depth > 0) {
-        const wasInFence = innerFence !== null
-        innerFence = nextFence(innerFence, lines[i])
-        if (wasInFence || innerFence) {
-          innerLines.push(lines[i])
-        } else if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
-          depth++
-          innerLines.push(lines[i])
-        } else if (/^\s*:::\s*$/.test(lines[i])) {
-          depth--
-          if (depth > 0) innerLines.push(lines[i])
-        } else {
-          innerLines.push(lines[i])
-        }
-        i++
-      }
-      const innerBody = innerLines.join('\n').trim()
-      const innerDoc = innerBody ? markdownToDoc(innerBody).content : undefined
-      blocks.push({
-        type: 'docToggle',
-        attrs: { summary, open },
-        content: innerDoc && innerDoc.length > 0 ? innerDoc : [{ type: 'paragraph' }],
-      })
+      continue
+    }
+    if (toggleDepth > 0 && LEGACY_TOGGLE_END_RE.test(line)) {
+      toggleDepth--
+      i++
       continue
     }
 
@@ -440,7 +430,7 @@ export function markdownToDoc(md: string): JSONContent {
   return { type: 'doc', content: blocks.length ? blocks : [{ type: 'paragraph' }] }
 }
 
-function encodeUrl(url: string): string {
+export function encodeUrl(url: string): string {
   return url.replace(/\(/g, '%28').replace(/\)/g, '%29').replace(/\s/g, '%20')
 }
 
@@ -570,12 +560,6 @@ function serializeBlock(node: JSONContent): string {
       if (!body) return `> [!${tag}]\n> `
       const quoted = body.split('\n').map((l) => (l ? `> ${l}` : '>')).join('\n')
       return `> [!${tag}]\n${quoted}`
-    }
-    case 'docToggle': {
-      const tag = node.attrs?.open === false ? 'toggle-closed' : 'toggle'
-      const summary = String(node.attrs?.summary ?? 'Спойлер').replace(/\r?\n/g, ' ').trim() || 'Спойлер'
-      const body = docToMarkdown({ type: 'doc', content: node.content ?? [] })
-      return `:::${tag} ${summary}\n${body}\n:::`
     }
     case 'bulletList':
       return (node.content ?? []).map((li) => serializeListItem('- ', li)).join('\n')

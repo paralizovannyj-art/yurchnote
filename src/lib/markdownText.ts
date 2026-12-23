@@ -51,7 +51,7 @@ export function escapeInlineText(text: string): string {
     .join('')
 }
 
-/** Экранирует начало строки, если оно похоже на заголовок, список, цитату, разделитель или спойлер. */
+/** Экранирует начало строки, если оно похоже на заголовок, список, цитату, разделитель или старый спойлер. */
 export function escapeLineStarts(text: string): string {
   return text
     .split('\n')

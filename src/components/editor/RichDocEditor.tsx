@@ -8,15 +8,14 @@ import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { TaskList, TaskItem } from '@tiptap/extension-list'
 import { Placeholder, TrailingNode } from '@tiptap/extensions'
 import {
-  Bold, CheckSquare, ChevronRightSquare, Code, Film, Heading1, Heading2, Heading3,
-  ImagePlus, Italic, LayoutGrid, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
+  Bold, CheckSquare, Code, Film, Heading1, Heading2, Heading3,
+  ImagePlus, Italic, Lightbulb, Link2, List, ListOrdered, Minus, Plus,
   Quote, Strikethrough, Table2, TableOfContents, Type, Volume2,
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
 import { Avatar, prio } from '../ui'
 import { createTask } from '../../lib/tasks'
-import { isMoodboardContent } from '../../lib/moodboard'
 import { uid } from '../../lib/positions'
 import { GAMEDEV_TEMPLATES } from '../../lib/templates'
 import {
@@ -24,9 +23,10 @@ import {
   cleanMediaTitle, extractMediaFiles, resolveMediaFile,
 } from '../../lib/media'
 import {
-  DocAudio, DocCallout, DocImage, DocTable, DocToc, DocToggle, DocVideo, NoteRefNode, TaskRefNode, TextColor,
+  DocAudio, DocCallout, DocImage, DocTable, DocToc, DocVideo, NoteRefNode, TaskRefNode, TextColor,
   extractHeadings,
 } from './extensions'
+import { HistoryButtons } from './HistoryButtons'
 import { TextColorButton } from './TextColorButton'
 import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
@@ -61,7 +61,7 @@ interface SlashCommand {
 }
 
 type WikiOption =
-  | { kind: 'note'; id: string; title: string; icon: string; isMb: boolean; folderName?: string }
+  | { kind: 'note'; id: string; title: string; icon: string; folderName?: string }
   | { kind: 'task'; id: string; title: string; priority: Priority }
   | { kind: 'create-note'; title: string }
   | { kind: 'create-task'; title: string }
@@ -74,7 +74,7 @@ function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boole
   const parentText = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
   const blockStart = $from.start()
 
-  // Check [[ wiki link trigger (notes, moodboards, and tasks)
+  // Check [[ wiki link trigger (notes and tasks)
   const lastWiki = parentText.lastIndexOf('[[')
   if (lastWiki >= 0) {
     const query = parentText.slice(lastWiki + 2)
@@ -141,8 +141,20 @@ function leaveSelectedBlock(editor: Editor) {
   editor.chain().insertContentAt(pos, { type: 'paragraph' }).setTextSelection(pos + 1).run()
 }
 
+/** Документ, который начинается с картинки или таблицы, открывается с выделенным первым блоком. Ставит курсор в текст. */
+function dropBlockSelection(editor: Editor) {
+  const { state, view } = editor
+  if (!(state.selection instanceof NodeSelection) || view.hasFocus()) return
+  let at = -1
+  state.doc.descendants((node, pos) => {
+    if (at < 0 && node.isTextblock) at = pos + 1
+    return at < 0
+  })
+  if (at >= 0) view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, at)))
+}
+
 /**
- * Ячейки таблицы и название спойлера — отдельные поля ввода, курсор редактора при этом остаётся на старом месте.
+ * Ячейки таблицы — отдельные поля ввода, курсор редактора при этом остаётся на старом месте.
  * Переводит его к блоку с этим полем, чтобы кнопки панели не изменили чужую строку.
  */
 function followInputFocus(editor: Editor) {
@@ -379,15 +391,6 @@ export function RichDocEditor({
     }).run()
   }, [])
 
-  const insertToggle = useCallback((ed: Editor) => {
-    leaveSelectedBlock(ed)
-    ed.chain().focus().insertContent({
-      type: 'docToggle',
-      attrs: { summary: 'Сворачиваемый блок', open: true },
-      content: [{ type: 'paragraph' }],
-    }).run()
-  }, [])
-
   const insertCallout = useCallback((ed: Editor, calloutVariant: 'idea' | 'warn' | 'game' | 'info' = 'idea') => {
     leaveSelectedBlock(ed)
     ed.chain().focus().insertContent({
@@ -415,7 +418,6 @@ export function RichDocEditor({
     { id: 'h2', label: 'Заголовок 2', hint: 'Подраздел', keywords: 'заголовок h2 2', icon: <Heading2 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 2 }).run() },
     { id: 'h3', label: 'Заголовок 3', hint: 'Мелкий заголовок', keywords: 'заголовок h3 3', icon: <Heading3 size={14} />, run: (ed) => ed.chain().focus().toggleHeading({ level: 3 }).run() },
     { id: 'table', label: 'Таблица баланса', hint: 'Стеклянная таблица с + строка / + столбец', keywords: 'таблица баланс статы урон хп table grid', icon: <Table2 size={14} />, run: insertTable },
-    { id: 'toggle', label: 'Спойлер (Toggle)', hint: 'Сворачиваемый блок для деталей и лора', keywords: 'спойлер скрыть свернуть toggle spoiler details', icon: <ChevronRightSquare size={14} />, run: insertToggle },
     ...(variant === 'document'
       ? [{ id: 'section', label: 'Раздел оглавления', hint: 'Строка появится в панели справа', keywords: 'раздел оглавление глава содержание section', icon: <TableOfContents size={14} />, run: addSection }]
       : []),
@@ -435,8 +437,8 @@ export function RichDocEditor({
     {
       id: 'wiki',
       label: 'Ссылка на заметку / задачу',
-      hint: 'Упомянуть заметку, мудборд или задачу ([[)',
-      keywords: 'задача заметка мудборд ссылка вики task note wiki',
+      hint: 'Упомянуть заметку или задачу ([[)',
+      keywords: 'задача заметка ссылка вики task note wiki',
       icon: <Link2 size={14} />,
       run: (ed) => { leaveSelectedBlock(ed); ed.chain().focus().insertContent('[[').run() },
     },
@@ -453,7 +455,7 @@ export function RichDocEditor({
         if (doc.content) ed.chain().focus().insertContent(doc.content).run()
       },
     })),
-  ], [addSection, insertCallout, insertTable, insertToc, insertToggle, triggerMediaPicker, variant])
+  ], [addSection, insertCallout, insertTable, insertToc, triggerMediaPicker, variant])
 
   const filteredSlash = useMemo(() => {
     if (popup?.kind !== 'slash') return []
@@ -474,8 +476,7 @@ export function RichDocEditor({
         kind: 'note',
         id: n.id,
         title: n.title,
-        icon: n.icon || (isMoodboardContent(n.content) ? '🖼️' : '📄'),
-        isMb: isMoodboardContent(n.content),
+        icon: n.icon || '📄',
         folderName: n.folder_id ? folderById.get(n.folder_id) : undefined,
       }))
 
@@ -527,7 +528,8 @@ export function RichDocEditor({
     extensions: [
       StarterKit.configure({
         heading: { levels: [1, 2, 3] },
-        link: { openOnClick: !editable, autolink: true },
+        // В режиме чтения ссылки открывает сам браузер, при правке клик только ставит курсор
+        link: { openOnClick: false, autolink: true },
         underline: false,
       }),
       TaskList,
@@ -539,7 +541,6 @@ export function RichDocEditor({
       DocAudio,
       DocTable,
       DocCallout,
-      DocToggle,
       DocToc,
       NoteRefNode,
       TaskRefNode,
@@ -746,6 +747,7 @@ export function RichDocEditor({
   useEffect(() => {
     if (!editor) return
     editor.setEditable(editable)
+    dropBlockSelection(editor)
     if (!editable) setPopup(null)
   }, [editor, editable])
 
@@ -843,6 +845,8 @@ export function RichDocEditor({
         <div className="rich-toolbar" onMouseDownCapture={() => followInputFocus(editor)}>
           {variant === 'document' && (
             <>
+              <HistoryButtons editor={editor} />
+              <span className="rt-sep" />
               <button type="button" className="rt-btn rt-section" onMouseDown={(e) => { e.preventDefault(); addSection(editor) }} title="Сделать строку разделом оглавления (повторно — убрать)">
                 <TableOfContents size={14} />
                 Раздел
@@ -893,9 +897,6 @@ export function RichDocEditor({
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertTable(editor) }} title="Таблица баланса (/таблица)">
             <Table2 size={14} />
           </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertToggle(editor) }} title="Спойлер (/спойлер)">
-            <ChevronRightSquare size={14} />
-          </button>
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); insertCallout(editor, 'idea') }} title="Цветная врезка (/врезка)">
             <Lightbulb size={14} />
           </button>
@@ -914,7 +915,7 @@ export function RichDocEditor({
           <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); triggerMediaPicker(AUDIO_ACCEPT) }} title="Вставить звук / музыку (.mp3, .wav, .ogg)">
             <Volume2 size={14} />
           </button>
-          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); leaveSelectedBlock(editor); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку, мудборд или задачу ([[)">
+          <button type="button" className="rt-btn" onMouseDown={(e) => { e.preventDefault(); leaveSelectedBlock(editor); editor.chain().focus().insertContent('[[').run() }} title="Ссылка на заметку или задачу ([[)">
             <Link2 size={14} />
           </button>
         </div>
@@ -981,7 +982,7 @@ export function RichDocEditor({
         <div className="slash-menu glass" style={{ left: popup.left, top: popup.top }}>
           {filteredWiki.map((opt, idx) => (
             <div key={opt.kind + ':' + ('id' in opt ? opt.id : opt.title)}>
-              {idx === firstNoteIdx && <div className="slash-head">Заметки и мудборды</div>}
+              {idx === firstNoteIdx && <div className="slash-head">Заметки</div>}
               {idx === firstTaskIdx && <div className="slash-head">Задачи с доски</div>}
               {idx === firstCreateIdx && <div className="slash-head">Создать</div>}
               <button
@@ -996,10 +997,7 @@ export function RichDocEditor({
                   <>
                     <span className="slash-ic" style={{ fontSize: 13 }}>{opt.icon}</span>
                     <span className="slash-meta">
-                      <span className="slash-label" style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                        <span>{opt.title}</span>
-                        {opt.isMb && <LayoutGrid size={11} style={{ opacity: 0.7 }} />}
-                      </span>
+                      <span className="slash-label">{opt.title}</span>
                       {opt.folderName && <span className="slash-hint">{opt.folderName}</span>}
                     </span>
                   </>

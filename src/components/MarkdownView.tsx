@@ -2,15 +2,14 @@ import { createContext, isValidElement, useContext, useMemo, useState, type Mous
 import { useNavigate } from 'react-router-dom'
 import { mentionRe } from '../lib/mentions'
 import ReactMarkdown from 'react-markdown'
-import { Check, ChevronRight, LayoutGrid, Loader2, Plus } from 'lucide-react'
+import { Check, Loader2, Plus } from 'lucide-react'
 import { usePick } from '../store'
 import { prio, useOpenTask } from './ui'
 import { createTask } from '../lib/tasks'
 import { requestOpenNote } from '../lib/notesNav'
-import { isMoodboardContent } from '../lib/moodboard'
 import { uid } from '../lib/positions'
 import { mediaKindFromSrc } from '../lib/media'
-import { nextFence } from '../lib/markdownText'
+import { escapeInlineText, nextFence } from '../lib/markdownText'
 import { markTextColors, rehypeTextColor } from '../lib/textColors'
 import { scrollToHeading, type DocHeading } from '../lib/headings'
 import { TocList } from './TocList'
@@ -19,6 +18,8 @@ import { GlassAudioPlayer, GlassVideoPlayer } from './MediaPlayers'
 import {
   isMarkdownTableDivider,
   isMarkdownTableRow,
+  LEGACY_TOGGLE_END_RE,
+  legacyToggleTitle,
   markdownToDoc,
   parseCalloutVariant,
   splitTableCells,
@@ -108,7 +109,6 @@ function preprocessMarkdown(md: string, lineOffset: number, mentions: RegExp | n
 type Segment =
   | { kind: 'md'; text: string; startLine: number }
   | { kind: 'table'; headers: string[]; rows: string[][] }
-  | { kind: 'toggle'; summary: string; defaultOpen: boolean; body: string; bodyStartLine: number }
 
 function splitMarkdownSegments(md: string): Segment[] {
   const lines = md.replace(/\r\n/g, '\n').split('\n')
@@ -116,6 +116,7 @@ function splitMarkdownSegments(md: string): Segment[] {
   let buf: string[] = []
   let bufStart = 0
   let fence: string | null = null
+  let toggleDepth = 0
   let i = 0
 
   const flushBuf = () => {
@@ -137,34 +138,13 @@ function splitMarkdownSegments(md: string): Segment[] {
     }
 
     if (!fence) {
-      // Collapsible toggle block
-      const toggleOpen = line.match(/^\s*:::(toggle(?:-closed)?)(?:\s+(.*))?$/i)
-      if (toggleOpen) {
+      // Старый спойлер: обёртка убирается, номера строк для галочек сохраняются
+      const title = legacyToggleTitle(line)
+      if (title !== null || (toggleDepth > 0 && LEGACY_TOGGLE_END_RE.test(line))) {
         flushBuf()
-        const defaultOpen = !toggleOpen[1].toLowerCase().endsWith('-closed')
-        const summary = (toggleOpen[2] ?? '').trim() || 'Спойлер'
-        const bodyStartLine = i + 1
-        const inner: string[] = []
-        let depth = 1
-        let innerFence: string | null = null
+        toggleDepth += title !== null ? 1 : -1
+        if (title) segments.push({ kind: 'md', text: `**${escapeInlineText(title)}**`, startLine: i })
         i++
-        while (i < lines.length && depth > 0) {
-          const innerWas = innerFence !== null
-          innerFence = nextFence(innerFence, lines[i])
-          if (innerWas || innerFence) {
-            inner.push(lines[i])
-          } else if (/^\s*:::toggle(?:-closed)?(?:\s+.*)?$/i.test(lines[i])) {
-            depth++
-            inner.push(lines[i])
-          } else if (/^\s*:::\s*$/.test(lines[i])) {
-            depth--
-            if (depth > 0) inner.push(lines[i])
-          } else {
-            inner.push(lines[i])
-          }
-          i++
-        }
-        segments.push({ kind: 'toggle', summary, defaultOpen, body: inner.join('\n'), bodyStartLine })
         continue
       }
 
@@ -242,12 +222,11 @@ function NoteRefChip({ raw }: { raw: string }) {
     (title ? notes.find((n) => n.title.trim().toLowerCase() === title.toLowerCase()) : undefined)
 
   if (found) {
-    const isMb = isMoodboardContent(found.content)
     const folder = found.folder_id ? note_folders.find((f) => f.id === found.folder_id) : undefined
     return (
       <button
         type="button"
-        className={'note-ref' + (isMb ? ' moodboard' : '')}
+        className="note-ref"
         title={folder ? `${found.title} · Папка: ${folder.name}` : found.title}
         onClick={(e) => {
           e.preventDefault()
@@ -257,9 +236,8 @@ function NoteRefChip({ raw }: { raw: string }) {
           navigate('/notes')
         }}
       >
-        <span className="note-ref-ic">{found.icon || (isMb ? '🖼️' : '📄')}</span>
+        <span className="note-ref-ic">{found.icon || '📄'}</span>
         <span>{found.title}</span>
-        {isMb && <LayoutGrid size={11} className="note-ref-mb" />}
       </button>
     )
   }
@@ -351,44 +329,7 @@ function TaskRefChip({ raw }: { raw: string }) {
   )
 }
 
-function ToggleBlockView({
-  summary,
-  defaultOpen,
-  body,
-  bodyStartLine,
-  onToggleCheckbox,
-}: {
-  summary: string
-  defaultOpen: boolean
-  body: string
-  bodyStartLine: number
-  onToggleCheckbox?: (lineIndex: number) => void
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  return (
-    <div className={'doc-toggle readonly' + (open ? ' is-open' : '')}>
-      <div className="doc-toggle-head">
-        <button type="button" className="doc-toggle-arrow" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-          <ChevronRight size={15} />
-        </button>
-        <button type="button" className="doc-toggle-title" onClick={() => setOpen((v) => !v)}>
-          {summary}
-        </button>
-      </div>
-      {open && (
-        <div className="doc-toggle-body">
-          <MarkdownView
-            onToggleCheckbox={onToggleCheckbox ? (idx) => onToggleCheckbox(bodyStartLine + idx) : undefined}
-          >
-            {body}
-          </MarkdownView>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// Весь текст целиком: оглавление внутри спойлера видит заголовки всего документа
+// Весь текст целиком: оглавление видит заголовки всего документа, а не только своего фрагмента
 const RootMarkdown = createContext<string | null>(null)
 
 type DocJson = ReturnType<typeof markdownToDoc>
@@ -412,7 +353,7 @@ function TocView() {
   const headings = useMemo(() => collectHeadings(markdownToDoc(md)), [md])
   const [root, setRoot] = useState<HTMLElement | null>(null)
   const pick = (index: number) => {
-    // Заголовки свёрнутых спойлеров не отрисованы, поэтому сверяем по тексту, а не по общему номеру
+    // Не все заголовки могут быть отрисованы, поэтому сверяем по тексту, а не по общему номеру
     const { level, text } = headings[index]
     const nth = headings.slice(0, index).filter((h) => h.level === level && h.text === text).length
     const same = Array.from(root?.closest('.md')?.querySelectorAll<HTMLElement>(`h${level}`) ?? [])
@@ -539,9 +480,8 @@ export function MarkdownView({
 }) {
   const mentionPattern = mentions ? mentionRe(mentions) : null
   const segments = splitMarkdownSegments(children)
-  const root = useContext(RootMarkdown)
   return (
-    <RootMarkdown.Provider value={root ?? children}>
+    <RootMarkdown.Provider value={children}>
       {segments.map((seg, idx) => {
         if (seg.kind === 'table') {
           return (
@@ -567,18 +507,6 @@ export function MarkdownView({
                 </table>
               </div>
             </div>
-          )
-        }
-        if (seg.kind === 'toggle') {
-          return (
-            <ToggleBlockView
-              key={idx}
-              summary={seg.summary}
-              defaultOpen={seg.defaultOpen}
-              body={seg.body}
-              bodyStartLine={seg.bodyStartLine}
-              onToggleCheckbox={onToggleCheckbox}
-            />
           )
         }
         return (

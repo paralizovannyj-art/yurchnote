@@ -2,8 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
-  Check, History, Image as ImageIcon, LayoutGrid, Link2, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoveVertical,
-  PanelLeftClose, PanelLeftOpen, Pin, PinOff, Trash2, Upload,
+  Check, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoveVertical,
+  PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Trash2, Upload,
 } from 'lucide-react'
 import { api } from '../../data'
 import { usePick, useStore } from '../../store'
@@ -14,8 +14,7 @@ import { relTime } from '../../lib/dates'
 import { IMAGE_ACCEPT } from '../../lib/media'
 import { NOTE_COVER_PRESETS, resolveNoteCover } from '../../lib/notesNav'
 import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
-import { createEmptyMoodboardContent, isMoodboardContent } from '../../lib/moodboard'
-import MoodboardView from './MoodboardView'
+import { noteMarkdown } from '../../lib/legacyMoodboard'
 import { NoteHistory } from './NoteHistory'
 import { NoteToc, useNarrowToc } from './NoteToc'
 import type { Note, NoteFolder, NoteVersion } from '../../data/types'
@@ -38,13 +37,15 @@ export function NoteEditor({
   const { patch, del, profiles, notes, tasks, columns, me, toast } = usePick('patch', 'del', 'profiles', 'notes', 'tasks', 'columns', 'me', 'toast')
   const { open: openTask } = useOpenTask()
   const [title, setTitle] = useState(note.title)
-  const [content, setContent] = useState(note.content)
+  const stored = useMemo(() => noteMarkdown(note.content), [note.content])
+  const [content, setContent] = useState(stored)
   const [icon, setIcon] = useState(note.icon)
   const [coverUrl, setCoverUrl] = useState<string | null>(note.cover_url ?? null)
   const [coverY, setCoverY] = useState<number>(typeof note.cover_y === 'number' ? note.cover_y : 50)
   const [uploading, setUploading] = useState(false)
   const [coverUploading, setCoverUploading] = useState(false)
-  const [locked, setLocked] = useState(false)
+  // Заметка открывается для чтения. Пустую читать незачем, её сразу пишут
+  const [locked, setLocked] = useState(() => !!stored.trim())
   const [wide, setWide] = useState(() => localStorage.getItem('notes-wide') === '1')
   // null — панель открывается сама, как только в заметке есть разделы
   const [tocOpen, setTocOpen] = useState<boolean | null>(null)
@@ -94,7 +95,7 @@ export function NoteEditor({
     coverUrl,
     coverY,
     noteTitle: note.title,
-    noteContent: note.content,
+    noteContent: stored,
     noteIcon: note.icon,
     noteCoverUrl: note.cover_url ?? null,
     noteCoverY: typeof note.cover_y === 'number' ? note.cover_y : 50,
@@ -107,7 +108,7 @@ export function NoteEditor({
     coverUrl,
     coverY,
     noteTitle: note.title,
-    noteContent: note.content,
+    noteContent: stored,
     noteIcon: note.icon,
     noteCoverUrl: note.cover_url ?? null,
     noteCoverY: typeof note.cover_y === 'number' ? note.cover_y : 50,
@@ -116,7 +117,7 @@ export function NoteEditor({
 
   useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
   const markContentSaved = useSyncedText({
-    stored: note.content, local: content, setLocal: setContent, busy: uploading, editorApiRef,
+    stored, local: content, setLocal: setContent, busy: uploading, editorApiRef,
   })
   const unsaved = useStore((s) => !!s.unsaved['notes:' + note.id] || !!s.unsent['notes:' + note.id])
   useEffect(() => { setIcon(note.icon) }, [note.icon])
@@ -165,7 +166,7 @@ export function NoteEditor({
 
   const dirty =
     title !== note.title ||
-    content !== note.content ||
+    content !== stored ||
     icon !== note.icon ||
     (coverUrl ?? null) !== (note.cover_url ?? null) ||
     coverY !== (typeof note.cover_y === 'number' ? note.cover_y : 50)
@@ -287,8 +288,9 @@ export function NoteEditor({
           author_id: me?.id ?? null, created_at: new Date().toISOString(),
         })
       }
-      setContent(v.content)
-      editorApiRef.current?.setMarkdown(v.content)
+      const text = noteMarkdown(v.content)
+      setContent(text)
+      editorApiRef.current?.setMarkdown(text)
       toast('Версия возвращена. Предыдущий текст сохранён в истории')
     } catch (err) {
       toast('Не удалось вернуть версию: ' + (err as Error).message)
@@ -316,6 +318,13 @@ export function NoteEditor({
 
   const cover = resolveNoteCover(coverUrl, coverY)
 
+  const finishEditing = () => {
+    setLocked(true)
+    setIconPicker(false)
+    setCoverPicker(false)
+    setRepositioning(false)
+  }
+
   const toggleWide = () => {
     setWide((w) => {
       const next = !w
@@ -326,7 +335,6 @@ export function NoteEditor({
 
   const who = profiles.find((p) => p.id === note.updated_by)
   const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
-  const isMoodboard = isMoodboardContent(content)
 
   return (
     <div className="note-editor gdd-shell">
@@ -373,16 +381,23 @@ export function NoteEditor({
         </div>
 
         <div className="gdd-topbar-right">
-          {!isMoodboard && (
-            <button
-              type="button"
-              className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
-              onClick={() => setTocOpen(!showToc)}
-              title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
-            >
-              <ListTree size={15} />
+          {locked ? (
+            <button type="button" className="btn primary sm" onClick={() => setLocked(false)}>
+              <Pencil size={13} />Редактировать
+            </button>
+          ) : (
+            <button type="button" className="btn sm" onClick={finishEditing} title="Вернуться к чтению. Правки сохраняются сами">
+              <Check size={13} />Готово
             </button>
           )}
+          <button
+            type="button"
+            className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
+            onClick={() => setTocOpen(!showToc)}
+            title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
+          >
+            <ListTree size={15} />
+          </button>
           <button
             type="button"
             className={'icon-btn sm' + (wide ? ' active-tool' : '')}
@@ -390,14 +405,6 @@ export function NoteEditor({
             title={wide ? 'Узкая страница (как в Notion)' : 'На всю ширину'}
           >
             {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-          </button>
-          <button
-            type="button"
-            className={'icon-btn sm' + (locked ? ' active-tool' : '')}
-            onClick={() => setLocked((v) => !v)}
-            title={locked ? 'Разблокировать редактирование' : 'Режим только для чтения'}
-          >
-            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
           </button>
           <button
             type="button"
@@ -491,7 +498,7 @@ export function NoteEditor({
             </div>
           )}
 
-          <div className={'gdd-page' + (isMoodboard ? ' moodboard' : '') + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
+          <div className={'gdd-page' + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
             <div className={'gdd-hero-wrap' + (coverPicker ? ' picker-open' : '')}>
               {cover.kind === 'none' && !locked && (
                 <div className="gdd-hero-hover-bar">
@@ -559,74 +566,48 @@ export function NoteEditor({
               </div>
             </div>
 
-            {isMoodboard ? (
-              <MoodboardView
-                content={content}
-                onChange={setContent}
-                onUploadingChange={setUploading}
-                locked={locked}
-              />
-            ) : (
-              <>
-                {!locked && !content.trim() && (
-                  <div className="template-bar">
-                    <span className="template-bar-label">Шаблон:</span>
-                    {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        className="template-chip"
-                        onClick={() => {
-                          setContent(tpl.noteBody)
-                          editorApiRef.current?.setMarkdown(tpl.noteBody)
-                          setIcon(tpl.icon)
-                          if (!title.trim() || title.trim() === 'Без названия') {
-                            setTitle(tpl.defaultNoteTitle)
-                            setTimeout(() => {
-                              const input = titleRef.current
-                              if (input) {
-                                input.focus()
-                                input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
-                              }
-                            }, 0)
+            {!locked && !content.trim() && (
+              <div className="template-bar">
+                <span className="template-bar-label">Шаблон:</span>
+                {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    className="template-chip"
+                    onClick={() => {
+                      setContent(tpl.noteBody)
+                      editorApiRef.current?.setMarkdown(tpl.noteBody)
+                      setIcon(tpl.icon)
+                      if (!title.trim() || title.trim() === 'Без названия') {
+                        setTitle(tpl.defaultNoteTitle)
+                        setTimeout(() => {
+                          const input = titleRef.current
+                          if (input) {
+                            input.focus()
+                            input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
                           }
-                        }}
-                      >
-                        <span>{tpl.icon}</span>
-                        <span>{tpl.label}</span>
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className="template-chip"
-                      onClick={() => {
-                        setContent(createEmptyMoodboardContent())
-                        setIcon('🖼️')
-                        if (!title.trim() || title.trim() === 'Без названия') {
-                          setTitle('Новый мудборд')
-                          setTimeout(() => { titleRef.current?.focus(); titleRef.current?.select() }, 0)
-                        }
-                      }}
-                    >
-                      <span>🖼️</span>
-                      <span>Мудборд</span>
-                    </button>
-                  </div>
-                )}
-
-                <LazyRichDocEditor
-                  value={content}
-                  onChange={setContent}
-                  onUploadingChange={setUploading}
-                  onHeadingsChange={setHeadings}
-                  onSectionAdded={() => { if (!narrowToc) setTocOpen(true) }}
-                  editable={!locked}
-                  variant="document"
-                  placeholder="Начните писать диздок… Введите «/» для таблиц, спойлеров и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
-                  editorApiRef={editorApiRef}
-                />
-              </>
+                        }, 0)
+                      }
+                    }}
+                  >
+                    <span>{tpl.icon}</span>
+                    <span>{tpl.label}</span>
+                  </button>
+                ))}
+              </div>
             )}
+
+            <LazyRichDocEditor
+              value={content}
+              onChange={setContent}
+              onUploadingChange={setUploading}
+              onHeadingsChange={setHeadings}
+              onSectionAdded={() => { if (!narrowToc) setTocOpen(true) }}
+              editable={!locked}
+              variant="document"
+              placeholder="Начните писать диздок… Введите «/» для таблиц и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
+              editorApiRef={editorApiRef}
+            />
 
             {(backlinks.notes.length > 0 || backlinks.tasks.length > 0) && (
               <div className="gdd-backlinks">
@@ -636,17 +617,15 @@ export function NoteEditor({
                 </div>
                 <div className="gdd-backlinks-list">
                   {backlinks.notes.map((bn) => {
-                    const isMb = isMoodboardContent(bn.content)
                     return (
                       <button
                         key={bn.id}
                         type="button"
-                        className={'note-ref' + (isMb ? ' moodboard' : '')}
+                        className="note-ref"
                         onClick={() => onSelectNote(bn.id)}
                       >
-                        <span className="note-ref-ic">{bn.icon || (isMb ? '🖼️' : '📄')}</span>
+                        <span className="note-ref-ic">{bn.icon || '📄'}</span>
                         <span>{bn.title}</span>
-                        {isMb && <LayoutGrid size={11} className="note-ref-mb" />}
                       </button>
                     )
                   })}
@@ -770,7 +749,7 @@ export function NoteEditor({
           document.body,
         )}
 
-        {!isMoodboard && showToc && (
+        {showToc && (
           <NoteToc
             headings={headings}
             canvasRef={canvasRef}

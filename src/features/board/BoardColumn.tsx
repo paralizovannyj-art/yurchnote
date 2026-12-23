@@ -197,38 +197,30 @@ export function Column({
   col,
   colIndex,
   tasks,
-  hiddenDoneCount,
-  hideDone,
   showCovers,
   renaming,
   addTrigger,
   onStartRename,
   onStopRename,
   onOpenMenu,
-  onShowDone,
   onOpen,
   defaults,
   stageKey,
   isOverCol,
-  showStage,
 }: {
   col: Col
   colIndex: number
   tasks: Task[]
-  hiddenDoneCount: number
-  hideDone: boolean
   showCovers: boolean
   renaming: boolean
   addTrigger: number
   onStartRename: () => void
   onStopRename: () => void
   onOpenMenu: (x: number, y: number) => void
-  onShowDone: () => void
   onOpen: (id: string) => void
   defaults: Partial<Task>
   stageKey: string
   isOverCol?: boolean
-  showStage?: boolean
 }) {
   const { attributes, listeners, setNodeRef: setSortRef, transform, transition, isDragging } = useSortable({ id: 'sort-col:' + col.id })
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'col:' + col.id })
@@ -319,7 +311,7 @@ export function Column({
             {col.title}
           </span>
         )}
-        <span className="col-count">{hideDone && col.is_done ? hiddenDoneCount : tasks.length}</span>
+        <span className="col-count">{tasks.length}</span>
         <button
           type="button"
           className="icon-btn sm col-plus"
@@ -343,28 +335,13 @@ export function Column({
         </button>
       </div>
       <div className="col-body" ref={setDropRef}>
-        {hideDone && col.is_done ? (
-          <div className="col-hidden-done">
-            <span>{hiddenDoneCount > 0 ? `Скрыто готовых: ${hiddenDoneCount}` : 'Завершённых задач нет'}</span>
-            {hiddenDoneCount > 0 && (
-              <button type="button" className="btn sm" onClick={onShowDone}>Показать</button>
-            )}
+        <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+          <div key={stageKey} className="col-stage-cards">
+            {tasks.map((t) => (
+              <TaskCard key={t.id} task={t} onOpen={onOpen} showCovers={showCovers} />
+            ))}
           </div>
-        ) : (
-          <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-            <div key={stageKey} className="col-stage-cards">
-              {tasks.map((t) => (
-                <TaskCard
-                  key={t.id}
-                  task={t}
-                  onOpen={onOpen}
-                  showCovers={showCovers}
-                  showStage={showStage}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        )}
+        </SortableContext>
       </div>
       {adding ? (
         <div className="add-task-box">
