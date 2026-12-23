@@ -26,12 +26,16 @@ import {
   extractHeadings,
 } from './extensions'
 import { BlockHandle } from './BlockHandle'
+import {
+  commentAt, commentFrom, CommentMarks, commentOrder, currentAnchor, movedAnchors, selectionAnchor, setCommentMarks, type CommentMark,
+} from './commentMarks'
 import { EditorToolbar, type InsertItem } from './EditorToolbar'
 import { KeepSelection } from './keepSelection'
 import { SelectionToolbar } from './SelectionToolbar'
 import { linkTask, planTask } from './taskFromSelection'
 import { scrollToHeading, type DocHeading } from '../../lib/headings'
 import { docToMarkdown, markdownToDoc } from './markdownCodec'
+import type { Anchor } from '../../lib/commentAnchor'
 import type { Priority } from '../../data/types'
 
 export type { DocHeading }
@@ -49,6 +53,20 @@ export interface RichEditorHandle {
   setMarkdown(md: string): void
   /** Подставляет текст, пришедший извне, не сбивая курсор */
   applyRemote(md: string): void
+  /** Где комментарий стоит сейчас */
+  commentAnchor(id: string): Anchor | null
+  /** Комментарии, чью цитату изменила правка: их место нужно записать заново */
+  movedComments(): { id: string; anchor: Anchor }[]
+  scrollToComment(id: string, block: ScrollLogicalPosition): void
+}
+
+export interface EditorComments {
+  items: CommentMark[]
+  activeId: string | null
+  onPick(id: string): void
+  /** Комментарии, чей текст есть в заметке, по порядку */
+  onOrder(ids: string[]): void
+  onCreate(anchor: Anchor): void
 }
 
 type PopupState =
@@ -286,6 +304,8 @@ export function RichDocEditor({
   variant = 'document',
   onSectionAdded,
   sourceNote,
+  comments,
+  autoFocus,
   editorApiRef,
 }: {
   value: string
@@ -299,6 +319,8 @@ export function RichDocEditor({
   variant?: 'document' | 'field' | 'comment'
   /** Заметка, которую правят: задача из её текста получит ссылку обратно */
   sourceNote?: { id: string; title: string }
+  comments?: EditorComments
+  autoFocus?: boolean
   editorApiRef?: MutableRefObject<RichEditorHandle | null>
 }) {
   const tasks = useStore((s) => s.tasks)
@@ -329,6 +351,9 @@ export function RichDocEditor({
   onSectionRef.current = onSectionAdded
   const onSubmitRef = useRef(onSubmitShortcut)
   onSubmitRef.current = onSubmitShortcut
+
+  const commentsRef = useRef(comments)
+  commentsRef.current = comments
 
   const allowSlash = variant !== 'comment'
   const showToolbar = editable && variant !== 'comment'
@@ -588,6 +613,7 @@ export function RichDocEditor({
         dropcursor: { color: 'var(--accent)', width: 2 },
       }),
       KeepSelection,
+      CommentMarks,
       TaskList,
       TaskItem.configure({ nested: true }),
       Placeholder.configure({ placeholder: ({ node }) => (node.type.name === 'heading' ? 'Название раздела' : placeholder) }),
@@ -607,6 +633,15 @@ export function RichDocEditor({
     editorProps: {
       attributes: {
         class: `rich-prosemirror variant-${variant}`,
+      },
+      handleClick(view, pos, event) {
+        const target = event.target as HTMLElement
+        if (!target.closest?.('.comment-mark') || target.closest('a, button, input')) return false
+        // Выделяют текст, а не открывают обсуждение
+        if (!window.getSelection()?.isCollapsed) return false
+        const id = commentAt(view.state, pos)
+        if (id) commentsRef.current?.onPick(id)
+        return false
       },
       handlePaste(view, event) {
         if (!view.editable) return false
@@ -730,6 +765,32 @@ export function RichDocEditor({
     if (editor) onHeadingsRef.current?.(extractHeadings(editor))
   }, [editor])
 
+  const commentItems = comments?.items
+  const activeComment = comments?.activeId ?? null
+  useEffect(() => {
+    if (editor && commentItems) editor.view.dispatch(setCommentMarks(editor.state, commentItems, activeComment))
+  }, [editor, commentItems, activeComment])
+
+  const hasComments = !!comments
+  useEffect(() => {
+    if (!editor || !hasComments) return
+    let last: string | null = null
+    const report = () => {
+      const ids = commentOrder(editor.state)
+      if (ids.join() === last) return
+      last = ids.join()
+      commentsRef.current?.onOrder(ids)
+    }
+    report()
+    editor.on('transaction', report)
+    return () => { editor.off('transaction', report) }
+  }, [editor, hasComments])
+
+  useEffect(() => {
+    if (editor && autoFocus) editor.commands.focus('end')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor])
+
   applySlashRef.current = (ed, cmd) => {
     const cur = popupRef.current
     if (cur) ed.chain().focus().deleteRange({ from: cur.from, to: cur.to }).run()
@@ -840,6 +901,15 @@ export function RichDocEditor({
             editor.commands.setContent({ type: 'doc', content: [{ type: 'paragraph' }] }, { emitUpdate: false })
           },
           openMediaPicker: (accept?: string) => triggerMediaPicker(accept ?? ALL_MEDIA_ACCEPT),
+          commentAnchor: (id: string) => currentAnchor(editor.state, id),
+          movedComments: () => movedAnchors(editor.state),
+          scrollToComment: (id: string, block: ScrollLogicalPosition) => {
+            const from = commentFrom(editor.state, id)
+            if (from === null) return
+            const at = editor.view.domAtPos(from, 1).node
+            const el = at instanceof HTMLElement ? at : at.parentElement
+            el?.scrollIntoView({ block, behavior: 'smooth' })
+          },
           applyRemote: (md: string) => {
             lastEmittedRef.current = md
             try {
@@ -910,7 +980,18 @@ export function RichDocEditor({
       )}
 
       <EditorContent editor={editor} />
-      {showToolbar && <SelectionToolbar editor={editor} wrapRef={wrapRef} blocked={!!popup} onCreateTask={() => createTaskFromSelection(editor, sourceNote)} />}
+      {(showToolbar || comments) && (
+        <SelectionToolbar
+          editor={editor}
+          wrapRef={wrapRef}
+          blocked={!!popup}
+          onCreateTask={() => createTaskFromSelection(editor, sourceNote)}
+          onComment={comments && (() => {
+            const anchor = selectionAnchor(editor.state)
+            if (anchor) comments.onCreate(anchor)
+          })}
+        />
+      )}
       {editable && variant === 'document' && (
         <BlockHandle editor={editor} wrapRef={wrapRef} onInsertBelow={(pos) => insertBelow(editor, pos)} />
       )}

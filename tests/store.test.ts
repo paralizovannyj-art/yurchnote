@@ -283,3 +283,28 @@ test('старая корзина из браузера переезжает в 
   expect(s().trash.tasks.map((t) => t.id)).toEqual(['old'])
   expect(localStorage.getItem('yurchnote-trash-v1:me')).toBeNull()
 })
+
+test('комментарий к заметке: уведомления участникам, удаление вместе с ответами', async () => {
+  const nc = (id: string, parent_id: string | null, author_id: string, body = 'текст'): any => ({
+    id, note_id: 'n1', parent_id, author_id, body, quote: 'два', prefix: '', suffix: '', resolved_at: null, resolved_by: null, created_at: '2026-01-01',
+  })
+  server.db.profiles.push({ id: 'cat', name: 'Катя' })
+  server.db.note_comments = [nc('r1', null, 'bob')]
+  s = await openApp()
+  s().add('note_comments', nc('a1', 'r1', 'me', 'готово, @Катя'))
+  await wait(20)
+  expect(server.db.notifications.map((n) => [n.user_id, n.type, n.task_id, n.note_comment_id]).sort())
+    .toEqual([['bob', 'comment', null, 'r1'], ['cat', 'mention', null, 'r1']])
+
+  // Новое обсуждение видит последний редактор заметки
+  server.db.notifications = []
+  s().patch('notes', 'n2', { updated_by: 'bob' })
+  s().add('note_comments', { ...nc('r2', null, 'me'), note_id: 'n2' })
+  await wait(20)
+  expect(server.db.notifications.map((n) => [n.user_id, n.note_comment_id])).toEqual([['bob', 'r2']])
+
+  server.emit?.({ table: 'note_comments', type: 'DELETE', row: { id: 'r1' } })
+  expect(s().note_comments.map((c) => c.id)).toEqual(['r2'])
+  server.emit?.({ table: 'notes', type: 'DELETE', row: { id: 'n2' } })
+  expect(s().note_comments).toEqual([])
+})

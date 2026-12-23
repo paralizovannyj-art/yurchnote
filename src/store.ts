@@ -192,6 +192,8 @@ export const useStore = create<State>((set, get) => {
           set((st) => ({ tasks: st.tasks.map((t) => (linkedTasks.has(t.id) ? { ...t, checkpoint_id: id } : t)) }))
         }
         get().toast('Не удалось удалить: ' + err.message)
+        // Вместе с комментарием с экрана ушли ответы на него
+        if (table === 'note_comments') resync()
       })
     },
     deleteFolderMoveNotes(folderId, targetFolderId) { removeFolder(folderId, targetFolderId, false) },

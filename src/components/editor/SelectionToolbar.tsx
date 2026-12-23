@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 're
 import { createPortal } from 'react-dom'
 import { NodeSelection, TextSelection } from '@tiptap/pm/state'
 import { useEditorState, type Editor } from '@tiptap/react'
-import { Bold, Check, CheckSquare, Code, ExternalLink, Italic, Link2, Pencil, Strikethrough, Unlink } from 'lucide-react'
+import { Bold, Check, CheckSquare, Code, ExternalLink, Italic, Link2, MessageSquarePlus, Pencil, Strikethrough, Unlink } from 'lucide-react'
 import { normalizeHref } from '../../lib/links'
 import { StyleMenu } from './EditorToolbar'
 import { TextColorButton } from './TextColorButton'
@@ -29,12 +29,14 @@ function place(editor: Editor, el: HTMLElement) {
 }
 
 /** Панель над выделенным текстом. Если курсор просто стоит в ссылке — показывает её адрес. */
-export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
+export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask, onComment }: {
   editor: Editor
   wrapRef: RefObject<HTMLElement | null>
   /** Открыто другое меню («/» или «[[») */
   blocked: boolean
   onCreateTask: () => void
+  /** Есть только в заметках. Комментировать можно и при чтении */
+  onComment?: () => void
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [linkInput, setLinkInput] = useState<string | null>(null)
@@ -42,6 +44,8 @@ export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
   const [pressing, setPressing] = useState(false)
   // Панель закрыли клавишей Esc: не показываем, пока выделение не изменится
   const [dismissed, setDismissed] = useState('')
+  // При чтении фокуса в тексте нет, поэтому смотрим на выделение самой страницы
+  const [pageSelection, setPageSelection] = useState(false)
 
   const s = useEditorState({
     editor,
@@ -67,7 +71,8 @@ export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
 
   const key = `${s.from}:${s.to}`
   const editing = linkInput !== null
-  const mode = !s.editable || blocked || pressing ? null
+  const mode = blocked || pressing ? null
+    : !s.editable ? (onComment && s.text && pageSelection ? 'read' : null)
     : editing ? 'edit'
     : !s.focused || dismissed === key ? null
     : s.text ? 'format'
@@ -107,6 +112,18 @@ export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
 
   const live = useRef({ mode, key, canLink: false, openLink })
   live.current = { mode, key, canLink: s.editable && (s.text || !!s.href), openLink }
+
+  const readable = !s.editable && !!onComment
+  useEffect(() => {
+    if (!readable) return
+    const update = () => {
+      const sel = window.getSelection()
+      setPageSelection(!!sel && !sel.isCollapsed && !!wrapRef.current?.contains(sel.anchorNode) && !!wrapRef.current.contains(sel.focusNode))
+    }
+    update()
+    document.addEventListener('selectionchange', update)
+    return () => document.removeEventListener('selectionchange', update)
+  }, [readable, wrapRef])
 
   useEffect(() => {
     const wrap = wrapRef.current
@@ -192,10 +209,14 @@ export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
       ref={ref}
       className="sel-toolbar"
       role="toolbar"
-      aria-label={mode === 'format' ? 'Оформление выделенного' : 'Ссылка'}
+      aria-label={mode === 'format' || mode === 'read' ? 'Действия с выделенным' : 'Ссылка'}
       onMouseDown={(e) => { if (!(e.target instanceof HTMLInputElement)) e.preventDefault() }}
     >
-      {mode === 'edit' ? (
+      {mode === 'read' ? (
+        <button type="button" className="rt-btn rt-text" onClick={onComment}>
+          <MessageSquarePlus size={14} />Комментировать
+        </button>
+      ) : mode === 'edit' ? (
         <form className="sel-link-form" noValidate onSubmit={(e) => { e.preventDefault(); e.stopPropagation(); applyLink() }}>
           <input
             autoFocus
@@ -239,6 +260,7 @@ export function SelectionToolbar({ editor, wrapRef, blocked, onCreateTask }: {
           <button type="button" className="rt-btn rt-text" title="Создать задачу из выделенного текста" aria-label="Создать задачу из выделенного текста" onClick={onCreateTask}>
             <CheckSquare size={14} />Задача
           </button>
+          {onComment && mark(false, 'Комментировать', <MessageSquarePlus size={14} />, onComment)}
         </>
       )}
     </div>,

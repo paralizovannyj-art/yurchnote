@@ -7,7 +7,7 @@ import { abandonedOutboxes, closeOutbox, openOutbox, saveOutbox, type Outbox } f
 import { uid } from '../lib/positions'
 import {
   SaveError, TEXT_FIELD,
-  type ChangeEvent, type Comment, type Note, type Notification, type NotificationType, type Operations, type Profile,
+  type ChangeEvent, type Comment, type Note, type NoteComment, type Notification, type NotificationType, type Operations, type Profile,
   type Snapshot, type TableName, type Tables, type Task, type TextTable,
 } from '../data/types'
 import { applyChange } from './applyChange'
@@ -207,7 +207,7 @@ export function createEngine(set: SetState, get: GetState) {
       return
     }
     apply({ table: q.table, type: 'DELETE', row: { id: q.id } })
-    const text = q.table === 'comments' ? String(row.body) : ''
+    const text = q.table === 'comments' || q.table === 'note_comments' ? String(row.body) : ''
     get().toast('Не удалось сохранить: ' + err.message, text ? {
       actionLabel: 'Скопировать текст',
       duration: 12000,
@@ -228,6 +228,18 @@ export function createEngine(set: SetState, get: GetState) {
       const preview = commentPreview(c.body)
       mentioned.forEach((recipientId) => notify(recipientId, task.id, 'mention', preview))
       recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
+    } else if (table === 'note_comments') {
+      const c = row as NoteComment
+      const rootId = c.parent_id ?? c.id
+      const mentioned = new Set(findMentions(c.body, get().profiles))
+      // Ответ видят участники обсуждения, новый комментарий — тот, кто последним правил заметку
+      const involved = c.parent_id
+        ? get().note_comments.filter((x) => x.id === rootId || x.parent_id === rootId).map((x) => x.author_id)
+        : [get().notes.find((n) => n.id === c.note_id)?.updated_by]
+      const recipients = new Set(involved.filter((x): x is string => !!x && !mentioned.has(x)))
+      const preview = commentPreview(c.body)
+      mentioned.forEach((recipientId) => notify(recipientId, null, 'mention', preview, rootId))
+      recipients.forEach((recipientId) => notify(recipientId, null, 'comment', preview, rootId))
     }
   }
 
@@ -482,7 +494,7 @@ export function createEngine(set: SetState, get: GetState) {
     }
   }
 
-  const notify = (userId: string, taskId: string, type: NotificationType, body = '') => {
+  const notify = (userId: string, taskId: string | null, type: NotificationType, body = '', noteCommentId?: string) => {
     const me = get().me
     if (!me || userId === me.id) return
     const row: Notification = {
@@ -490,6 +502,7 @@ export function createEngine(set: SetState, get: GetState) {
       user_id: userId,
       actor_id: me.id,
       task_id: taskId,
+      ...(noteCommentId ? { note_comment_id: noteCommentId } : {}),
       type,
       body,
       read: false,

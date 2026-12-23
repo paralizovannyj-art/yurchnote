@@ -64,7 +64,7 @@ export function NoteToc({ headings, canvasRef, overlay, locked, onPick, onAdd, o
   }, [active])
 
   return (
-    <aside className={'gdd-toc' + (overlay ? ' overlay' : '')} aria-label="Оглавление">
+    <aside className={'gdd-toc' + (overlay ? ' floating' : '')} aria-label="Оглавление">
       <div className="gdd-toc-head">
         <div className="gdd-toc-title">Оглавление</div>
         <button type="button" className="icon-btn sm" onClick={onClose} title="Скрыть оглавление" aria-label="Скрыть оглавление">

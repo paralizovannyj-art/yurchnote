@@ -131,3 +131,27 @@ test('старое в корзине стирается через 30 дней �
   await db.exec(`set role authenticated; update tasks set deleted_at = null where id = '${id(81)}'`)
   expect(await rows(`select trashed_at from tasks where id = '${id(81)}'`)).toEqual([{ trashed_at: null }])
 })
+
+test('комментарий к заметке: пишут и удаляют только свои, решить может любой', async () => {
+  const [NOTE, ROOT, REPLY] = [id(90), id(91), id(92)]
+  const as = (who: string) => db.exec(`set test.uid = '${who}'`)
+  await db.exec(`insert into notes (id, title) values ('${NOTE}', 'n');
+    insert into note_comments (id, note_id, author_id, body, quote) values ('${ROOT}', '${NOTE}', '${ANN}', 'вопрос', 'цитата')`)
+  await expect(db.exec(`insert into note_comments (note_id, author_id, body) values ('${NOTE}', '${BOB}', 'от чужого имени')`)).rejects.toThrow('row-level security')
+  await as(BOB)
+  await db.exec(`insert into note_comments (id, note_id, parent_id, author_id, body) values ('${REPLY}', '${NOTE}', '${ROOT}', '${BOB}', 'ответ');
+    update note_comments set resolved_at = now(), resolved_by = '${BOB}' where id = '${ROOT}';
+    delete from note_comments where id = '${ROOT}'`)
+  expect(await rows(`select resolved_by from note_comments where id = '${ROOT}'`)).toEqual([{ resolved_by: BOB }])
+
+  await db.exec(`insert into notifications (user_id, actor_id, note_comment_id, type) values ('${ANN}', '${BOB}', '${ROOT}', 'comment')`)
+  await expect(db.exec(`insert into notifications (user_id, actor_id, type) values ('${ANN}', '${BOB}', 'comment')`)).rejects.toThrow('notifications_target_check')
+  await as(ANN)
+  // Вместе с заметкой уходят обсуждение, чужой ответ и уведомление
+  await db.exec(`delete from notes where id = '${NOTE}'`)
+  expect(await rows('select 1 from note_comments')).toHaveLength(0)
+  expect(await rows('select 1 from notifications where note_comment_id is not null')).toHaveLength(0)
+  await db.exec('set role anon')
+  await expect(db.exec('select * from note_comments')).rejects.toThrow('permission denied')
+  await db.exec('set role authenticated')
+})

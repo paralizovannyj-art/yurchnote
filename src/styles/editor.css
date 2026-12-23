@@ -143,7 +143,7 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   gap: 6px;
 }
 /* Узкий экран: панель открывается поверх текста */
-.gdd-toc.overlay {
+.gdd-toc.floating {
   position: absolute;
   top: 0;
   right: 0;
@@ -200,6 +200,107 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
 .gdd-toc-item.on { color: var(--accent); background: var(--accent-soft); }
 .gdd-toc-item.lvl-2 { padding-left: 16px; }
 .gdd-toc-item.lvl-3 { padding-left: 24px; font-size: 11px; }
+
+/* Комментарии к тексту */
+.comment-mark {
+  background: color-mix(in srgb, #ffb800 20%, transparent);
+  border-bottom: 1.5px solid color-mix(in srgb, #ffb800 65%, transparent);
+  cursor: pointer;
+  scroll-margin-top: 80px;
+}
+.comment-mark.active { background: color-mix(in srgb, #ffb800 42%, transparent); }
+.nc-toggle { position: relative; }
+.icon-btn.nc-toggle:has(.nc-count) { width: auto; display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; }
+.nc-count { font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.note-comments {
+  width: 300px;
+  flex: none;
+  border-left: 1px solid var(--stroke);
+  padding: 14px 12px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.note-comments.floating {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(320px, 85%);
+  background: var(--toolbar-bg);
+  box-shadow: -12px 0 32px rgba(0, 0, 0, 0.22);
+}
+.note-comments.sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  width: auto;
+  height: 52dvh;
+  border-left: 0;
+  border-top: 1px solid var(--stroke);
+  border-radius: 18px 18px 0 0;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  background: var(--toolbar-bg);
+  box-shadow: 0 -12px 32px rgba(0, 0, 0, 0.22);
+}
+body:has(.note-comments.sheet) .gdd-canvas { padding-bottom: 56dvh; }
+body:has(.note-comments.sheet) .sidebar { visibility: hidden; }
+@media (max-width: 768px) {
+  .gdd-topbar { padding-inline: 12px; gap: 6px; }
+  .gdd-topbar-right { gap: 2px; }
+  .gdd-topbar-right .btn svg { display: none; }
+  .sel-toolbar .rt-text svg { display: none; }
+}
+.nc-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
+.nc-thread {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background var(--t), border-color var(--t);
+}
+.nc-thread:hover { background: var(--hover); }
+.nc-thread.active { background: var(--glass-soft); border-color: var(--stroke); cursor: default; }
+.nc-thread-head { display: flex; align-items: flex-start; gap: 6px; }
+.nc-quote {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  padding-left: 8px;
+  border-left: 2px solid #ffb800;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.nc-quote.lost { border-left-color: var(--stroke); text-decoration: line-through; }
+.nc-lost { font-size: 11.5px; color: var(--muted); }
+.nc-message { display: flex; gap: 8px; }
+.nc-message-main { flex: 1; min-width: 0; }
+.nc-message-head { display: flex; align-items: center; gap: 6px; font-size: 12px; min-height: 22px; }
+.nc-message-head .muted { font-size: 11.5px; }
+.nc-delete { margin-left: auto; opacity: 0; }
+.nc-message:hover .nc-delete, .nc-delete:focus-visible { opacity: 1; }
+@media (hover: none) { .nc-delete { opacity: 0.7; } }
+.nc-body { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.nc-body > :first-child, .nc-body p:first-child { margin-top: 0; }
+.nc-body > :last-child, .nc-body p:last-child { margin-bottom: 0; }
+.nc-composer { display: flex; flex-direction: column; gap: 6px; cursor: auto; }
+.nc-composer .rich-prosemirror.variant-comment { min-height: 22px; max-height: 30vh; overflow-y: auto; font-size: 13px; }
+.nc-composer-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.nc-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 16px; text-align: center; font-size: 12.5px; color: var(--muted); }
 
 /* RichDocEditor (TipTap / ProseMirror) */
 .rich-editor {

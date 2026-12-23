@@ -24,6 +24,12 @@ export interface Task extends SoftDeleted {
 }
 export interface Subtask { id: string; task_id: string; title: string; done: boolean; position: number }
 export interface Comment { id: string; task_id: string; author_id: string | null; body: string; created_at: string }
+/** Комментарий к месту в заметке. Ответы держатся за первый комментарий и своего места не имеют */
+export interface NoteComment {
+  id: string; note_id: string; parent_id: string | null; author_id: string | null; body: string
+  quote: string; prefix: string; suffix: string
+  resolved_at: string | null; resolved_by: string | null; created_at: string
+}
 export interface NoteFolder extends SoftDeleted {
   id: string; name: string; icon: string; color: string; position: number; created_at: string
   /** Заметки, которые вынесли из папки при удалении: вернутся вместе с ней */
@@ -36,7 +42,9 @@ export interface Note extends SoftDeleted {
   position: number; cover_url?: string | null; cover_y?: number; updated_by: string | null; updated_at: string; created_at: string
 }
 export interface Notification {
-  id: string; user_id: string; actor_id: string | null; task_id: string
+  id: string; user_id: string; actor_id: string | null
+  /** Заполнено одно из двух: задача или обсуждение в заметке */
+  task_id: string | null; note_comment_id?: string | null
   type: NotificationType; body: string; read: boolean; created_at: string
 }
 
@@ -56,10 +64,11 @@ export interface Tables {
   comments: Comment
   note_folders: NoteFolder
   notes: Note
+  note_comments: NoteComment
   notifications: Notification
 }
 export type TableName = keyof Tables
-export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'note_folders', 'notes', 'notifications']
+export const TABLES: TableName[] = ['profiles', 'columns', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'note_folders', 'notes', 'note_comments', 'notifications']
 
 export type Snapshot = { [K in TableName]: Tables[K][] }
 

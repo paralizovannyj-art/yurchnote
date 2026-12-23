@@ -1,12 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocation } from 'react-router-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
-  Check, ChevronLeft, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoreHorizontal, MoveVertical,
+  Check, ChevronLeft, History, Image as ImageIcon, Link2, ListTree, Maximize2, MessageSquare, Minimize2, MoreHorizontal, MoveVertical,
   PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Trash2, Upload,
 } from 'lucide-react'
 import { api } from '../../data'
 import { usePick, useStore } from '../../store'
+import { uid } from '../../lib/positions'
+import { PHONE, useMediaQuery } from '../../lib/useMediaQuery'
+import type { Anchor } from '../../lib/commentAnchor'
 import { ConfirmDialog, prio, useOpenTask } from '../../components/ui'
 import { PopMenu } from '../../components/PopMenu'
 import { EmojiPicker } from '../../components/EmojiPicker'
@@ -17,6 +21,7 @@ import { copyNoteLink } from '../../lib/copyNoteLink'
 import { NOTE_COVER_PRESETS, noteUrl, resolveNoteCover } from '../../lib/notesNav'
 import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
 import { noteMarkdown } from '../../lib/legacyMoodboard'
+import { DRAFT_ID, NoteComments } from './NoteComments'
 import { NoteHistory } from './NoteHistory'
 import { NoteToc, useNarrowToc } from './NoteToc'
 import type { Note, NoteFolder, NoteVersion } from '../../data/types'
@@ -39,7 +44,7 @@ export function NoteEditor({
   onCreateFolderForNote: (noteId: string) => void
   onSelectNote: (noteId: string) => void
 }) {
-  const { patch, del, profiles, notes, tasks, columns, me, toast } = usePick('patch', 'del', 'profiles', 'notes', 'tasks', 'columns', 'me', 'toast')
+  const { add, patch, del, profiles, notes, note_comments, notifications, tasks, columns, me, toast } = usePick('add', 'patch', 'del', 'profiles', 'notes', 'note_comments', 'notifications', 'tasks', 'columns', 'me', 'toast')
   const { open: openTask } = useOpenTask()
   const [title, setTitle] = useState(note.title)
   const stored = useMemo(() => noteMarkdown(note.content), [note.content])
@@ -57,7 +62,12 @@ export function NoteEditor({
   const narrowToc = useNarrowToc()
   const canvasRef = useRef<HTMLDivElement>(null)
   const [headings, setHeadings] = useState<DocHeading[]>([])
-  const showToc = tocOpen ?? (!narrowToc && headings.length > 0)
+  const phone = useMediaQuery(PHONE)
+  const [commentsOpen, setCommentsOpen] = useState(false)
+  const [activeComment, setActiveComment] = useState<string | null>(null)
+  const [commentOrder, setCommentOrder] = useState<string[] | null>(null)
+  const [draft, setDraft] = useState<{ anchor: Anchor; text: string } | null>(null)
+  const showToc = !commentsOpen && (tocOpen ?? (!narrowToc && headings.length > 0))
   const [menuOpen, setMenuOpen] = useState(false)
   const menuBtnRef = useRef<HTMLButtonElement>(null)
   const [iconPicker, setIconPicker] = useState(false)
@@ -200,6 +210,12 @@ export function NoteEditor({
         updated_at: new Date().toISOString(),
         updated_by: cur.meId,
       })
+      // Цитату под комментарием поправили: остальные должны найти её по новому тексту
+      if (cur.content !== cur.noteContent) {
+        for (const { id, anchor } of editorApiRef.current?.movedComments() ?? []) {
+          if (id !== DRAFT_ID) patch('note_comments', id, anchor)
+        }
+      }
     }
   }
 
@@ -322,6 +338,60 @@ export function NoteEditor({
     const fromTasks = tasks.filter((t) => matchesText(t.description))
     return { notes: fromNotes, tasks: fromTasks }
   }, [notes, tasks, note.id, note.title])
+
+  const threads = useMemo(() => note_comments.filter((c) => c.note_id === note.id && !c.parent_id), [note_comments, note.id])
+  const replies = useMemo(() => note_comments.filter((c) => c.note_id === note.id && c.parent_id), [note_comments, note.id])
+  const openThreads = threads.filter((t) => !t.resolved_at).length
+  const draftAnchor = draft?.anchor
+  const marks = useMemo(() => [
+    ...threads.map(({ id, quote, prefix, suffix, resolved_at }) => ({ id, quote, prefix, suffix, resolved: !!resolved_at })),
+    ...(draftAnchor ? [{ id: DRAFT_ID, ...draftAnchor, resolved: false }] : []),
+  ], [threads, draftAnchor])
+
+  // На телефоне панель закрывает низ экрана, поэтому нужное место поднимаем к верху
+  const showInText = (id: string) => editorApiRef.current?.scrollToComment(id, phone ? 'start' : 'center')
+  const pickComment = (id: string) => {
+    setActiveComment(id || null)
+    if (id) setCommentsOpen(true)
+  }
+  const closeComments = () => {
+    setCommentsOpen(false)
+    setActiveComment(null)
+  }
+  const addComment = (parentId: string | null, body: string, anchor: Anchor = { quote: '', prefix: '', suffix: '' }) => {
+    const id = uid()
+    add('note_comments', {
+      id, note_id: note.id, parent_id: parentId, author_id: me?.id ?? null, body, ...anchor,
+      resolved_at: null, resolved_by: null, created_at: new Date().toISOString(),
+    })
+    return id
+  }
+
+  // Пришли по уведомлению: /notes/<id>?comment=<обсуждение>
+  const location = useLocation()
+  const linkedRef = useRef<string | null>(null)
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get('comment')
+    if (!id) return
+    linkedRef.current = id
+    setCommentsOpen(true)
+    setActiveComment(id)
+  }, [location.key, location.search])
+  useEffect(() => {
+    const id = linkedRef.current
+    if (!id || !commentOrder?.includes(id)) return
+    linkedRef.current = null
+    showInText(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentOrder, activeComment, location.key])
+
+  useEffect(() => {
+    if (!me || !commentsOpen) return
+    const here = new Set(threads.map((t) => t.id))
+    notifications
+      .filter((n) => n.user_id === me.id && !n.read && n.note_comment_id && here.has(n.note_comment_id))
+      .forEach((n) => patch('notifications', n.id, { read: true }))
+  }, [me, commentsOpen, notifications, threads, patch])
 
   const cover = resolveNoteCover(coverUrl, coverY)
 
@@ -451,8 +521,19 @@ export function NoteEditor({
           )}
           <button
             type="button"
+            className={'icon-btn sm nc-toggle' + (commentsOpen ? ' active-tool' : '')}
+            onClick={() => (commentsOpen ? closeComments() : setCommentsOpen(true))}
+            title={commentsOpen ? 'Скрыть комментарии' : 'Комментарии'}
+            aria-label={openThreads ? `Комментарии: ${openThreads}` : 'Комментарии'}
+            aria-pressed={commentsOpen}
+          >
+            <MessageSquare size={15} />
+            {openThreads > 0 && <span className="nc-count">{openThreads}</span>}
+          </button>
+          <button
+            type="button"
             className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
-            onClick={() => setTocOpen(!showToc)}
+            onClick={() => { closeComments(); setTocOpen(!showToc) }}
             title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
           >
             <ListTree size={15} />
@@ -671,6 +752,16 @@ export function NoteEditor({
               editable={!locked}
               variant="document"
               sourceNote={{ id: note.id, title: title.trim() || 'Без названия' }}
+              comments={{
+                items: marks,
+                activeId: activeComment,
+                onPick: pickComment,
+                onOrder: setCommentOrder,
+                onCreate: (anchor) => {
+                  setDraft((d) => ({ anchor, text: d?.text ?? '' }))
+                  pickComment(DRAFT_ID)
+                },
+              }}
               placeholder="Начните писать диздок… Введите «/» для таблиц и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
               editorApiRef={editorApiRef}
             />
@@ -813,6 +904,33 @@ export function NoteEditor({
             )}
           </div>,
           document.body,
+        )}
+
+        {commentsOpen && (
+          <NoteComments
+            threads={threads}
+            replies={replies}
+            order={commentOrder}
+            activeId={activeComment}
+            overlay={narrowToc}
+            sheet={phone}
+            draft={draft && { quote: draft.anchor.quote, text: draft.text }}
+            onDraftText={(text) => setDraft((d) => d && { ...d, text })}
+            onSubmitDraft={(body) => {
+              if (!draft) return
+              // Пока писали, текст вокруг могли поправить
+              const id = addComment(null, body, editorApiRef.current?.commentAnchor(DRAFT_ID) ?? draft.anchor)
+              setDraft(null)
+              setActiveComment(id)
+            }}
+            onCancelDraft={() => { setDraft(null); setActiveComment(null) }}
+            onPick={(id) => {
+              pickComment(id)
+              if (id) showInText(id)
+            }}
+            onReply={(threadId, body) => { addComment(threadId, body) }}
+            onClose={closeComments}
+          />
         )}
 
         {showToc && (

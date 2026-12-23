@@ -88,6 +88,13 @@ function seed(): Snapshot {
       content: '## Физика и коллизии\n\n- [x] Настроить репозиторий\n- [ ] Починить баг [[Персонаж проваливается сквозь пол]]\n',
     },
   ]
+  const note_comments: Snapshot['note_comments'] = [
+    {
+      id: 'nk1', note_id: 'n1', parent_id: null, author_id: 'u2', body: 'Может, сразу напишем, на какую игру ориентируемся?',
+      quote: 'ощущение от управления', prefix: 'Динамичный платформер с акцентом на ', suffix: '.',
+      resolved_at: null, resolved_by: null, created_at: now(),
+    },
+  ]
   const notifications: Snapshot['notifications'] = [
     {
       id: 'nt1', user_id: 'u1', actor_id: 'u2', task_id: 't3', type: 'comment',
@@ -99,7 +106,7 @@ function seed(): Snapshot {
       body: '', read: false, created_at: new Date(Date.now() - 47 * 60 * 1000).toISOString(),
     },
   ]
-  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, note_folders, notes, notifications }
+  return { profiles: users, columns: cols, labels, milestones, checkpoints, tasks, subtasks, comments, note_folders, notes, note_comments, notifications }
 }
 
 function load(): Snapshot {
@@ -109,6 +116,7 @@ function load(): Snapshot {
       const parsed = JSON.parse(raw) as Snapshot
       if (!Array.isArray(parsed.notifications)) parsed.notifications = []
       if (!Array.isArray(parsed.note_folders)) parsed.note_folders = []
+      if (!Array.isArray(parsed.note_comments)) parsed.note_comments = []
       parsed.notes = (parsed.notes ?? []).map((n, idx) => ({
         ...n,
         position: typeof n.position === 'number' ? n.position : idx + 1,
@@ -175,11 +183,19 @@ const operations: { [K in keyof Operations]: (db: Snapshot, args: Operations[K])
     const gone = new Set(db.tasks.filter((t) => t.deleted_at).map((t) => t.id))
     db.subtasks = db.subtasks.filter((x) => !gone.has(x.task_id))
     db.comments = db.comments.filter((x) => !gone.has(x.task_id))
-    db.notifications = db.notifications.filter((x) => !gone.has(x.task_id))
+    db.notifications = db.notifications.filter((x) => !x.task_id || !gone.has(x.task_id))
     db.tasks = db.tasks.filter((t) => !t.deleted_at)
     db.notes = db.notes.filter((n) => !n.deleted_at)
     db.note_folders = db.note_folders.filter((f) => !f.deleted_at)
   },
+}
+
+/** Повторяет on delete cascade: вместе с заметкой уходят её комментарии, ответы и события */
+const dropOrphans = (db: Snapshot) => {
+  const notes = new Set(db.notes.map((n) => n.id))
+  const roots = new Set(db.note_comments.filter((c) => !c.parent_id && notes.has(c.note_id)).map((c) => c.id))
+  db.note_comments = db.note_comments.filter((c) => roots.has(c.parent_id ?? c.id))
+  db.notifications = db.notifications.filter((n) => !n.note_comment_id || roots.has(n.note_comment_id))
 }
 
 const save = (s: Snapshot) => localStorage.setItem(DB_KEY, JSON.stringify(s))
@@ -247,11 +263,13 @@ export function createLocalApi(): Api {
       } else if (table === 'note_folders') {
         db.notes = db.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n))
       }
+      dropOrphans(db)
       save(db)
     },
     async run(op, args) {
       const db = load()
       operations[op](db, args)
+      dropOrphans(db)
       save(db)
     },
     async noteVersions(noteId) { return loadVersions().filter((v) => v.note_id === noteId) },

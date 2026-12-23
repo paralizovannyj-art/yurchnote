@@ -41,6 +41,12 @@ export function applyChange(s: State, e: ChangeEvent): Partial<State> {
       )
     } else if (e.table === 'checkpoints') {
       patchState.tasks = s.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t))
+    } else if (e.table === 'notes' || e.table === 'note_comments') {
+      const kept = (patchState.note_comments ?? s.note_comments).filter((c) => c.note_id !== id && c.parent_id !== id)
+      const gone = new Set(s.note_comments.map((c) => c.id))
+      kept.forEach((c) => gone.delete(c.id))
+      patchState.note_comments = kept
+      patchState.notifications = s.notifications.filter((n) => !n.note_comment_id || !gone.has(n.note_comment_id))
     } else if (e.table === 'note_folders') {
       patchState.notes = s.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n))
     }

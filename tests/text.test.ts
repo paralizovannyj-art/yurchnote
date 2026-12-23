@@ -130,6 +130,7 @@ test('архив содержит все данные и отдельные фа
   const names = Object.keys(files)
   expect(names.filter((n) => n.startsWith('Заметки/'))).toHaveLength(snap.notes.length)
   expect(names.filter((n) => n.startsWith('Задачи/'))).toHaveLength(snap.tasks.length)
+  expect(Object.entries(files).filter(([k, f]) => k.startsWith('Заметки/') && strFromU8(f).includes('> ощущение от управления\n\n**Мария**'))).toHaveLength(1)
   expect(names.join()).not.toMatch(/[<>:"\\|?*]/)
   const data = JSON.parse(strFromU8(files['data.json']))
   expect(data.tasks).toHaveLength(snap.tasks.length + 1)

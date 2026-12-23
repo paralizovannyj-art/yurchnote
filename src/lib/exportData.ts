@@ -1,6 +1,7 @@
 import { strToU8, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import { useStore, byPos } from '../store'
-import { SOFT_TABLES, TABLES, type Snapshot, type Task } from '../data/types'
+import { SOFT_TABLES, TABLES, type Note, type NoteComment, type Snapshot, type Task } from '../data/types'
+import { quoteText } from './commentAnchor'
 import { noteMarkdown } from './legacyMoodboard'
 
 const PRIORITY = { low: 'Низкий', medium: 'Средний', high: 'Высокий', urgent: 'Срочно' } as const
@@ -34,6 +35,19 @@ function taskBody(t: Task, s: Snapshot): string {
     subs.length ? '## Подзадачи\n\n' + subs.join('\n') : '',
     comments.length ? '## Комментарии\n\n' + comments.join('\n\n---\n\n') : '',
   ].filter((x) => x.trim()).join('\n\n') + '\n'
+}
+
+function noteBody(n: Note, s: Snapshot): string {
+  const byTime = (a: NoteComment, b: NoteComment) => a.created_at.localeCompare(b.created_at)
+  const line = (c: NoteComment) =>
+    `**${s.profiles.find((p) => p.id === c.author_id)?.name ?? 'Удалённый пользователь'}**, ${c.created_at.slice(0, 16).replace('T', ' ')}\n\n${c.body}`
+  const all = s.note_comments.filter((c) => c.note_id === n.id).sort(byTime)
+  const threads = all.filter((c) => !c.parent_id).map((root) => [
+    `> ${quoteText(root.quote)}`,
+    ...[root, ...all.filter((c) => c.parent_id === root.id)].map(line),
+    root.resolved_at ? 'Решено' : '',
+  ].filter(Boolean).join('\n\n'))
+  return `# ${n.title}\n\n${noteMarkdown(n.content)}\n` + (threads.length ? '\n## Комментарии\n\n' + threads.join('\n\n---\n\n') + '\n' : '')
 }
 
 // Файлы, загруженные в наше хранилище. Чужие ссылки остаются ссылками.
@@ -106,7 +120,7 @@ export async function buildArchive(
   }
   for (const n of [...s.notes].sort(byPos)) {
     const folder = s.note_folders.find((f) => f.id === n.folder_id)
-    put('Заметки/' + fileName(folder?.name ?? '', 'Без папки'), n.title, `# ${n.title}\n\n${noteMarkdown(n.content)}\n`)
+    put('Заметки/' + fileName(folder?.name ?? '', 'Без папки'), n.title, noteBody(n, s))
   }
   for (const t of [...s.tasks].sort(byPos)) {
     const column = s.columns.find((c) => c.id === t.column_id)
