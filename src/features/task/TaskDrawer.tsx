@@ -4,7 +4,7 @@ import { DndContext, closestCenter, type DragEndEvent } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Check, CheckCircle2, Circle, Diamond, GripVertical, Link2, Paperclip, Pencil, Plus, Settings2, Trash2, X } from 'lucide-react'
-import { useStore, byPos } from '../../store'
+import { usePick, useStore, byPos } from '../../store'
 import { Avatar, ConfirmDialog, Drawer, LabelChip, MarkdownView, PALETTE, PRIORITIES, Swatches, prio, toggleMarkdownCheckbox, useOpenTask } from '../../components/ui'
 import { LazyRichDocEditor, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import LabelsModal from '../board/LabelsModal'
@@ -64,9 +64,10 @@ function Inner({
   onClose: () => void
   onOpenOther: (id: string) => void
 }) {
-  const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = useStore()
+  const { columns, profiles, labels, milestones, checkpoints, tasks, subtasks, comments, notifications, me, add, patch, del } = usePick('columns', 'profiles', 'labels', 'milestones', 'checkpoints', 'tasks', 'subtasks', 'comments', 'notifications', 'me', 'add', 'patch', 'del')
   const location = useLocation()
   const navigate = useNavigate()
+  const unsent = useStore((s) => s.unsent)
   const [title, setTitle] = useState(task.title)
   const [desc, setDesc] = useState(task.description)
   const [descUploading, setDescUploading] = useState(false)
@@ -186,6 +187,7 @@ function Inner({
   const cp = checkpoints.find((c) => c.id === task.checkpoint_id)
   const assignee = profiles.find((p) => p.id === task.assignee_id)
   const creator = profiles.find((p) => p.id === task.created_by)
+  const names = profiles.map((x) => x.name)
   const taskLabels = labels.filter((l) => task.label_ids.includes(l.id))
   const p = prio(task.priority)
 
@@ -414,8 +416,8 @@ function Inner({
                 <div key={c.id} className="comment">
                   <Avatar user={a} />
                   <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 12 }}><b>{a?.name ?? 'Удалённый пользователь'}</b> <span className="muted">{relTime(c.created_at)}</span></div>
-                    <div className="bubble md"><MarkdownView>{c.body}</MarkdownView></div>
+                    <div style={{ fontSize: 12 }}><b>{a?.name ?? 'Удалённый пользователь'}</b> <span className="muted">{unsent['comments:' + c.id] ? 'Не отправлено — повторяем попытку…' : relTime(c.created_at)}</span></div>
+                    <div className="bubble md"><MarkdownView mentions={names}>{c.body}</MarkdownView></div>
                   </div>
                   {c.author_id === me?.id && <button type="button" className="icon-btn" onClick={() => del('comments', c.id)} title="Удалить"><Trash2 size={14} /></button>}
                 </div>
@@ -427,7 +429,7 @@ function Inner({
               onUploadingChange={setCommentUploading}
               onSubmitShortcut={addComment}
               variant="comment"
-              placeholder="Написать комментарий… Вставляйте фото, видео и звук (Ctrl+V или перетаскиванием), Ctrl+Enter — отправить"
+              placeholder="Написать комментарий… «@» — позвать участника. Вставляйте фото, видео и звук (Ctrl+V или перетаскиванием), Ctrl+Enter — отправить"
               editorApiRef={commentEditorRef}
             />
             <div className="row-actions" style={{ alignItems: 'center' }}>
@@ -674,7 +676,7 @@ function Inner({
 
       {confirm && (
         <ConfirmDialog
-          text={`Задача «${task.title}» будет удалена вместе с подзадачами и комментариями.`}
+          text={`Задача «${task.title}» переместится в корзину вместе с подзадачами и комментариями.`}
           onConfirm={() => { flushEdits(); deletedRef.current = true; clearDraft(draftKey); del('tasks', task.id); onClose() }}
           onClose={() => setConfirm(false)}
         />

@@ -115,7 +115,7 @@ export interface TaskMediaSummary {
   audioCount: number
 }
 
-const MD_MEDIA_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
+const MD_MEDIA_RE = /!\[([^\]]*)\]\((https?:\/\/(?:\([^\s()]*\)|[^\s)])+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
 
 export function extractTaskMediaSummary(md: string): TaskMediaSummary {
   if (!md || !md.trim()) {

@@ -1,6 +1,9 @@
-import { Check, RotateCcw, X } from 'lucide-react'
-import { useStore } from '../../store'
-import { Avatar, Swatches, PALETTE } from '../../components/ui'
+import { useState } from 'react'
+import { Check, Download, RotateCcw, X } from 'lucide-react'
+import { usePick, useStore } from '../../store'
+import { Avatar, ConfirmDialog, Swatches, PALETTE } from '../../components/ui'
+import type { Trash } from '../../store'
+import type { SoftDeleted, SoftTable } from '../../data/types'
 import { relTime } from '../../lib/dates'
 import {
   ATMOSPHERES,
@@ -12,9 +15,44 @@ import {
   useTheme,
 } from '../../lib/theme'
 
+type TrashItem = { table: SoftTable; id: string; title: string; icon: string; kind: string; at: string; by: string | null }
+
+function trashItems(trash: Trash): TrashItem[] {
+  const folders = trash.note_folders.map((f) => {
+    const inside = trash.notes.filter((n) => n.folder_id === f.id && n.deleted_at === f.deleted_at)
+    return { folder: f, inside }
+  })
+  // Заметки, удалённые вместе с папкой, возвращаются вместе с ней
+  const nested = new Set(folders.flatMap((f) => f.inside.map((n) => n.id)))
+  const common = (r: SoftDeleted) => ({ at: r.deleted_at ?? '', by: r.deleted_by ?? null })
+  return [
+    ...trash.tasks.map((x) => ({ table: 'tasks' as const, id: x.id, title: x.title, icon: '📋', kind: 'Задача', ...common(x) })),
+    ...trash.notes.filter((x) => !nested.has(x.id)).map((x) => ({ table: 'notes' as const, id: x.id, title: x.title, icon: x.icon, kind: 'Заметка', ...common(x) })),
+    ...folders.map(({ folder: x, inside }) => ({
+      table: 'note_folders' as const, id: x.id, title: x.name, icon: x.icon,
+      kind: inside.length > 0 ? `Папка · ${inside.length} зам.` : 'Папка', ...common(x),
+    })),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+}
+
 export default function SettingsPage() {
-  const { me, profiles, trash, patch, restoreTrash, removeTrash, clearTrash } = useStore()
+  const { me, profiles, trash, patch, restoreTrash, removeTrash, clearTrash } = usePick('me', 'profiles', 'trash', 'patch', 'restoreTrash', 'removeTrash', 'clearTrash')
+  const items = trashItems(trash)
+  const [purging, setPurging] = useState<TrashItem | 'all' | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const toast = useStore((s) => s.toast)
   const [theme, toggle] = useTheme()
+
+  const exportAll = async () => {
+    setExporting(true)
+    try {
+      const { downloadArchive } = await import('../../lib/exportData')
+      downloadArchive()
+    } catch (err) {
+      toast('Не удалось собрать архив: ' + (err as Error).message)
+    }
+    setExporting(false)
+  }
   const [atmosphere, setAtmosphere] = useAtmosphere()
   const [transparency, setTransparency] = useGlassTransparency()
 
@@ -126,38 +164,30 @@ export default function SettingsPage() {
 
           <div className="card-block">
             <div className="trash-head">
-              <h2>Корзина {trash.length > 0 && <span className="muted" style={{ fontWeight: 500 }}>· {trash.length}</span>}</h2>
-              {trash.length > 0 && (
-                <button type="button" className="btn ghost sm" onClick={clearTrash}>Очистить</button>
+              <h2>Корзина {items.length > 0 && <span className="muted" style={{ fontWeight: 500 }}>· {items.length}</span>}</h2>
+              {items.length > 0 && (
+                <button type="button" className="btn ghost sm" onClick={() => setPurging('all')}>Очистить</button>
               )}
             </div>
-            {trash.length === 0 ? (
+            {items.length === 0 ? (
               <p className="muted" style={{ fontSize: 13 }}>
-                Удалённые задачи, заметки и папки появляются здесь, чтобы их можно было вернуть при случайном удалении.
+                Удалённые задачи, заметки и папки появляются здесь. Вернуть их может любой участник команды.
               </p>
             ) : (
               <div className="trash-list">
-                {trash.map((item) => {
-                  const kindLabel =
-                    item.kind === 'task'
-                      ? 'Задача'
-                      : item.kind === 'note'
-                        ? 'Заметка'
-                        : item.deletedNotes.length > 0
-                          ? `Папка · ${item.deletedNotes.length} зам.`
-                          : 'Папка'
-                  const icon = item.kind === 'task' ? '📋' : item.icon
+                {items.map((item) => {
+                  const who = profiles.find((p) => p.id === item.by)?.name
                   return (
                     <div key={item.id} className="trash-row">
-                      <span className="trash-icon">{icon}</span>
+                      <span className="trash-icon">{item.icon}</span>
                       <div className="trash-meta">
-                        <span className="trash-title">{item.title}</span>
-                        <span className="trash-sub">{kindLabel} · удалено {relTime(item.deletedAt)}</span>
+                        <span className="trash-title">{item.title || 'Без названия'}</span>
+                        <span className="trash-sub">{item.kind} · удалено {relTime(item.at)}{who ? ` · ${who}` : ''}</span>
                       </div>
-                      <button type="button" className="btn sm" onClick={() => { void restoreTrash(item.id) }}>
+                      <button type="button" className="btn sm" onClick={() => restoreTrash(item.table, item.id)}>
                         <RotateCcw size={13} />Вернуть
                       </button>
-                      <button type="button" className="icon-btn sm" onClick={() => removeTrash(item.id)} title="Убрать из корзины">
+                      <button type="button" className="icon-btn sm" onClick={() => setPurging(item)} title="Удалить навсегда" aria-label="Удалить навсегда">
                         <X size={14} />
                       </button>
                     </div>
@@ -166,8 +196,28 @@ export default function SettingsPage() {
               </div>
             )}
           </div>
+
+          <div className="card-block">
+            <h2>Экспорт</h2>
+            <p className="muted" style={{ fontSize: 13 }}>
+              Архив с заметками и задачами в Markdown и полной копией данных в data.json. Фото, видео и звук остаются ссылками.
+            </p>
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={exporting} onClick={() => { void exportAll() }}>
+              <Download size={15} />{exporting ? 'Собираем архив…' : 'Скачать всё'}
+            </button>
+          </div>
         </div>
       </div>
+      {purging && (
+        <ConfirmDialog
+          text={purging === 'all'
+            ? `Всё содержимое корзины (${items.length}) будет удалено навсегда у всей команды.`
+            : `«${purging.title || 'Без названия'}» будет удалено навсегда у всей команды.`}
+          confirmLabel="Удалить навсегда"
+          onConfirm={() => { if (purging === 'all') clearTrash(); else removeTrash(purging.table, purging.id) }}
+          onClose={() => setPurging(null)}
+        />
+      )}
     </>
   )
 }

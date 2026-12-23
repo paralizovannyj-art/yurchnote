@@ -1,8 +1,9 @@
 import { resolveMediaFile } from '../lib/media'
-import { TEXT_FIELD, type Api, type Profile, type Snapshot, type StageStatus, type TableName } from './types'
+import { SaveError, TEXT_FIELD, type Api, type Note, type NoteVersion, type Operations, type Profile, type Snapshot, type StageStatus, type TableName } from './types'
 
 const DB_KEY = 'planner-demo-db-v6'
 const USER_KEY = 'planner-demo-user'
+const VERSIONS_KEY = 'planner-demo-note-versions'
 
 const now = () => new Date().toISOString()
 
@@ -24,18 +25,18 @@ function seed(): Snapshot {
     { id: 'l5', name: 'Баг', color: '#ff453a' },
   ]
   const milestones: Snapshot['milestones'] = [
-    { id: 'm1', title: 'Предпродакшн', description: 'Концепт, референсы и базовый диздок', start_date: null, end_date: null, color: '#8b5cf6', position: 1, status: 'done' as StageStatus, created_at: now() },
-    { id: 'm2', title: 'Прототип', description: 'Основная механика, управление и тестовый уровень', start_date: null, end_date: null, color: '#0a84ff', position: 2, status: 'active' as StageStatus, created_at: now() },
-    { id: 'm3', title: 'Продакшн', description: 'Контент, уровни, арт, враги и саундтрек', start_date: null, end_date: null, color: '#14b8a6', position: 3, status: 'upcoming' as StageStatus, created_at: now() },
-    { id: 'm4', title: 'Полировка', description: 'Баланс, оптимизация, эффекты и фикс багов', start_date: null, end_date: null, color: '#ff9f0a', position: 4, status: 'upcoming' as StageStatus, created_at: now() },
-    { id: 'm5', title: 'Релиз', description: 'Страница в магазине, трейлер и запуск', start_date: null, end_date: null, color: '#ec4899', position: 5, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm1', title: 'Предпродакшн', description: 'Концепт, референсы и базовый диздок', color: '#8b5cf6', position: 1, status: 'done' as StageStatus, created_at: now() },
+    { id: 'm2', title: 'Прототип', description: 'Основная механика, управление и тестовый уровень', color: '#0a84ff', position: 2, status: 'active' as StageStatus, created_at: now() },
+    { id: 'm3', title: 'Продакшн', description: 'Контент, уровни, арт, враги и саундтрек', color: '#14b8a6', position: 3, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm4', title: 'Полировка', description: 'Баланс, оптимизация, эффекты и фикс багов', color: '#ff9f0a', position: 4, status: 'upcoming' as StageStatus, created_at: now() },
+    { id: 'm5', title: 'Релиз', description: 'Страница в магазине, трейлер и запуск', color: '#ec4899', position: 5, status: 'upcoming' as StageStatus, created_at: now() },
   ]
   const checkpoints: Snapshot['checkpoints'] = [
-    { id: 'cp1', milestone_id: 'm1', title: 'Диздок ядра', target_date: null, done: true, position: 1, created_at: now() },
-    { id: 'cp2', milestone_id: 'm2', title: 'Играбельный билд', target_date: null, done: false, position: 1, created_at: now() },
-    { id: 'cp3', milestone_id: 'm2', title: 'Внутренний плейтест', target_date: null, done: false, position: 2, created_at: now() },
-    { id: 'cp4', milestone_id: 'm3', title: 'Вертикальный срез', target_date: null, done: false, position: 1, created_at: now() },
-    { id: 'cp5', milestone_id: 'm5', title: 'Демо в Steam', target_date: null, done: false, position: 1, created_at: now() },
+    { id: 'cp1', milestone_id: 'm1', title: 'Диздок ядра', done: true, position: 1, created_at: now() },
+    { id: 'cp2', milestone_id: 'm2', title: 'Играбельный билд', done: false, position: 1, created_at: now() },
+    { id: 'cp3', milestone_id: 'm2', title: 'Внутренний плейтест', done: false, position: 2, created_at: now() },
+    { id: 'cp4', milestone_id: 'm3', title: 'Вертикальный срез', done: false, position: 1, created_at: now() },
+    { id: 'cp5', milestone_id: 'm5', title: 'Демо в Steam', done: false, position: 1, created_at: now() },
   ]
   type T = [string, string, string, string, string | null, string | null, string, string[], string[]]
   const tdata: T[] = [
@@ -52,7 +53,7 @@ function seed(): Snapshot {
   ]
   const tasks = tdata.map(([title, description, column_id, milestone_id, checkpoint_id, assignee_id, priority, label_ids, related_ids], i) => ({
     id: `t${i + 1}`, title, description, column_id, milestone_id, checkpoint_id, assignee_id,
-    priority: priority as 'low', label_ids, related_ids, due_date: null, position: i + 1,
+    priority: priority as 'low', label_ids, related_ids, position: i + 1,
     created_by: 'u1', created_at: now(), updated_at: now(),
   }))
   const subtasks = [
@@ -71,19 +72,19 @@ function seed(): Snapshot {
   ]
   const notes = [
     {
-      id: 'n1', title: 'Дизайн-документ ядра', icon: '🎮', folder: 'Геймдизайн', folder_id: 'nf1', pinned: true, position: 1, updated_by: 'u1', updated_at: now(), created_at: now(),
+      id: 'n1', title: 'Дизайн-документ ядра', icon: '🎮', folder_id: 'nf1', pinned: true, position: 1, updated_by: 'u1', updated_at: now(), created_at: now(),
       content: '# Идея игры\n\nДинамичный платформер с акцентом на **ощущение от управления**.\n\n## Чек-лист прототипа\n\n- [x] Выбрать базовую механику движения\n- [ ] Отполировать [[Управление персонажем]]\n- [ ] Сделать тестовый уровень с ловушками\n\n## Связанные задачи\n\nОсновной фокус сейчас на [[Управление персонажем]] и [[Настроить камеру]].\n',
     },
     {
-      id: 'n2', title: 'Мир и персонажи', icon: '📜', folder: 'Лор', folder_id: 'nf2', pinned: false, position: 1, updated_by: 'u2', updated_at: now(), created_at: now(),
+      id: 'n2', title: 'Мир и персонажи', icon: '📜', folder_id: 'nf2', pinned: false, position: 1, updated_by: 'u2', updated_at: now(), created_at: now(),
       content: '# Главный герой\n\nСтранник, умеющий ненадолго замедлять время.\n\n- [ ] Утвердить силуэт — см. [[Скетчи главного героя]]\n- [ ] Прописать 3 ключевых локации\n',
     },
     {
-      id: 'n3', title: 'Визуальные референсы', icon: '🎨', folder: 'Арт', folder_id: 'nf3', pinned: false, position: 1, updated_by: 'u2', updated_at: now(), created_at: now(),
+      id: 'n3', title: 'Визуальные референсы', icon: '🎨', folder_id: 'nf3', pinned: false, position: 1, updated_by: 'u2', updated_at: now(), created_at: now(),
       content: '## Палитра и настроение\n\n- Celeste (читаемость силуэта)\n- Hollow Knight (глубина слоёв)\n- [[Скетчи главного героя]]\n',
     },
     {
-      id: 'n4', title: 'Архитектура движка', icon: '⚙️', folder: 'Техчасть', folder_id: 'nf4', pinned: false, position: 1, updated_by: 'u3', updated_at: now(), created_at: now(),
+      id: 'n4', title: 'Архитектура движка', icon: '⚙️', folder_id: 'nf4', pinned: false, position: 1, updated_by: 'u3', updated_at: now(), created_at: now(),
       content: '## Физика и коллизии\n\n- [x] Настроить репозиторий\n- [ ] Починить баг [[Персонаж проваливается сквозь пол]]\n',
     },
   ]
@@ -121,6 +122,66 @@ function load(): Snapshot {
   localStorage.setItem(DB_KEY, JSON.stringify(s))
   return s
 }
+const loadVersions = (): NoteVersion[] => {
+  try { return JSON.parse(localStorage.getItem(VERSIONS_KEY) ?? '[]') as NoteVersion[] } catch { return [] }
+}
+const addVersion = (v: Omit<NoteVersion, 'id' | 'saved_at'>) => {
+  const all = [{ ...v, id: crypto.randomUUID(), saved_at: now() }, ...loadVersions()]
+  localStorage.setItem(VERSIONS_KEY, JSON.stringify(all.slice(0, 100)))
+}
+/** Повторяет триггер save_note_version из базы */
+const keepVersion = (old: Note, content: string, author: string | null) => {
+  if (!old.content.trim() || old.content === content) return
+  const recent = loadVersions().some((v) => v.note_id === old.id && Date.now() - Date.parse(v.saved_at) < 600_000)
+  if (recent && old.updated_by === author && content.length * 2 >= old.content.length) return
+  addVersion({ note_id: old.id, title: old.title, content: old.content, author_id: old.updated_by, created_at: old.updated_at })
+}
+
+/** Повторяет функции базы из supabase/migrations */
+const operations: { [K in keyof Operations]: (db: Snapshot, args: Operations[K]) => void } = {
+  delete_column(db, { p_column, p_target }) {
+    db.tasks = db.tasks.map((t) => (t.column_id === p_column ? { ...t, column_id: p_target } : t))
+    db.columns = db.columns.filter((c) => c.id !== p_column)
+  },
+  delete_milestone(db, { p_milestone, p_target }) {
+    db.tasks = db.tasks.map((t) => (t.milestone_id === p_milestone ? { ...t, milestone_id: p_target, checkpoint_id: null } : t))
+    db.milestones = db.milestones.filter((m) => m.id !== p_milestone)
+    db.checkpoints = db.checkpoints.filter((c) => c.milestone_id !== p_milestone)
+  },
+  delete_folder(db, { p_folder, p_target, p_with_notes, p_at }) {
+    const by = localStorage.getItem(USER_KEY)
+    const inside = db.notes.filter((n) => n.folder_id === p_folder && !n.deleted_at).map((n) => n.id)
+    db.notes = db.notes.map((n) =>
+      !inside.includes(n.id) ? n : p_with_notes ? { ...n, deleted_at: p_at, deleted_by: by } : { ...n, folder_id: p_target })
+    db.note_folders = db.note_folders.map((f) =>
+      f.id === p_folder ? { ...f, deleted_at: p_at, deleted_by: by, moved_note_ids: p_with_notes ? [] : inside } : f)
+  },
+  restore_folder(db, { p_folder }) {
+    const f = db.note_folders.find((x) => x.id === p_folder)
+    if (!f?.deleted_at) return
+    db.notes = db.notes.map((n) =>
+      n.folder_id === f.id && n.deleted_at === f.deleted_at ? { ...n, deleted_at: null, deleted_by: null }
+        : f.moved_note_ids?.includes(n.id) ? { ...n, folder_id: f.id } : n)
+    db.note_folders = db.note_folders.map((x) => (x.id === f.id ? { ...x, deleted_at: null, deleted_by: null, moved_note_ids: [] } : x))
+  },
+  purge_folder(db, { p_folder }) {
+    const f = db.note_folders.find((x) => x.id === p_folder)
+    if (!f?.deleted_at) return
+    db.notes = db.notes.filter((n) => !(n.folder_id === f.id && n.deleted_at === f.deleted_at))
+      .map((n) => (n.folder_id === f.id ? { ...n, folder_id: null } : n))
+    db.note_folders = db.note_folders.filter((x) => x.id !== f.id)
+  },
+  purge_trash(db) {
+    const gone = new Set(db.tasks.filter((t) => t.deleted_at).map((t) => t.id))
+    db.subtasks = db.subtasks.filter((x) => !gone.has(x.task_id))
+    db.comments = db.comments.filter((x) => !gone.has(x.task_id))
+    db.notifications = db.notifications.filter((x) => !gone.has(x.task_id))
+    db.tasks = db.tasks.filter((t) => !t.deleted_at)
+    db.notes = db.notes.filter((n) => !n.deleted_at)
+    db.note_folders = db.note_folders.filter((f) => !f.deleted_at)
+  },
+}
+
 const save = (s: Snapshot) => localStorage.setItem(DB_KEY, JSON.stringify(s))
 
 export function createLocalApi(): Api {
@@ -142,7 +203,7 @@ export function createLocalApi(): Api {
     async loadAll() { return load() },
     async insert(table, row) {
       const db = load()
-      if ((db[table] as { id: string }[]).some((r) => r.id === row.id)) throw new Error('duplicate key value')
+      if ((db[table] as { id: string }[]).some((r) => r.id === row.id)) throw new SaveError('duplicate key value', 'duplicate')
       ;(db[table] as unknown[]).push(row)
       save(db)
     },
@@ -159,6 +220,8 @@ export function createLocalApi(): Api {
       const i = arr.findIndex((r) => r.id === id && r.updated_at === version)
       if (i < 0) return null
       const updated_at = new Date().toISOString()
+      const next = patch as Partial<Note>
+      if (table === 'notes' && next.content !== undefined) keepVersion(arr[i] as Note, next.content, next.updated_by ?? null)
       arr[i] = { ...arr[i], ...patch, updated_at }
       save(db)
       return updated_at
@@ -186,6 +249,13 @@ export function createLocalApi(): Api {
       }
       save(db)
     },
+    async run(op, args) {
+      const db = load()
+      operations[op](db, args)
+      save(db)
+    },
+    async noteVersions(noteId) { return loadVersions().filter((v) => v.note_id === noteId) },
+    async addNoteVersion(version) { addVersion(version) },
     async uploadMedia(file) {
       const resolved = resolveMediaFile(file)
       if (!resolved) {

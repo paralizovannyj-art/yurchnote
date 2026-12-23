@@ -16,6 +16,7 @@ const links = [
 export function Sidebar() {
   const me = useStore((s) => s.me)
   const signOut = useStore((s) => s.signOut)
+  const waiting = useStore((s) => new Set([...Object.keys(s.unsent), ...Object.keys(s.unsaved)]).size)
   const [theme, toggle] = useTheme()
   return (
     <nav className="sidebar">
@@ -35,6 +36,7 @@ export function Sidebar() {
         </NavLink>
       ))}
       <div className="spacer" />
+      {waiting > 0 && <div className="unsent-pill" role="status">Не отправлено: {waiting}</div>}
       {api.mode === 'demo' && <div className="demo-pill">Демо-режим</div>}
       <NavLink to="/settings" title="Настройки" aria-label="Настройки" className={({ isActive }) => 'nav-link' + (isActive ? ' active' : '')}><Settings size={17} /><span>Настройки</span></NavLink>
       <button className="nav-link" onClick={toggle} title="Сменить тему" aria-label="Сменить тему">{theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}<span>{theme === 'dark' ? 'Светлая тема' : 'Тёмная тема'}</span></button>

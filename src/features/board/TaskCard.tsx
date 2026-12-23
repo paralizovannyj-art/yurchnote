@@ -1,26 +1,32 @@
-import { useMemo, useState, type PointerEvent } from 'react'
+import { memo, useMemo, useState, type PointerEvent } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { CheckCircle2, CheckSquare, Diamond, Film, Image, Maximize2, MessageSquare, Play, Volume2 } from 'lucide-react'
-import { useStore } from '../../store'
+import { usePick, useStore } from '../../store'
 import { extractTaskMediaSummary } from '../../lib/media'
 import { Avatar, LabelChip, prio } from '../../components/ui'
 import { openLightbox } from '../../components/ImageLightbox'
 import { openTaskContextMenu, useActiveContextTaskId } from '../../components/TaskContextMenu'
 import type { Task } from '../../data/types'
 
-export default function TaskCard({
+export default memo(function TaskCard({
   task,
   onOpen,
   overlay,
   showCovers = true,
+  showStage = false,
 }: {
   task: Task
   onOpen: (id: string) => void
   overlay?: boolean
   showCovers?: boolean
+  showStage?: boolean
 }) {
-  const { profiles, labels, columns, milestones, checkpoints, subtasks, comments } = useStore()
+  const { profiles, labels, columns, milestones, checkpoints } = usePick('profiles', 'labels', 'columns', 'milestones', 'checkpoints')
+  // Подписываемся на числа, а не на списки: чужие подзадачи и комментарии карточку не касаются
+  const subCount = useStore((s) => s.subtasks.reduce((n, x) => n + (x.task_id === task.id ? 1 : 0), 0))
+  const doneSubs = useStore((s) => s.subtasks.reduce((n, x) => n + (x.task_id === task.id && x.done ? 1 : 0), 0))
+  const commentCount = useStore((s) => s.comments.reduce((n, c) => n + (c.task_id === task.id ? 1 : 0), 0))
   const justDone = useStore((s) => !overlay && !!s.completedTasks[task.id])
   const activeCtxId = useActiveContextTaskId()
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: task.id, disabled: overlay })
@@ -41,9 +47,6 @@ export default function TaskCard({
   const finished = columns.find((c) => c.id === task.column_id)?.is_done
   const stage = milestones.find((m) => m.id === task.milestone_id)
   const cp = checkpoints.find((c) => c.id === task.checkpoint_id)
-  const subs = subtasks.filter((s) => s.task_id === task.id)
-  const doneSubs = subs.filter((s) => s.done).length
-  const commentCount = comments.filter((c) => c.task_id === task.id).length
   const p = prio(task.priority)
 
   return (
@@ -127,12 +130,18 @@ export default function TaskCard({
         </div>
       )}
 
-      {(tl.length > 0 || cp) && (
+      {(tl.length > 0 || cp || (showStage && stage)) && (
         <div className="card-top">
           <div className="card-labels">
             {tl[0] && <LabelChip label={tl[0]} />}
             {tl.length > 1 && <span className="chip-more">+{tl.length - 1}</span>}
           </div>
+          {!cp && showStage && stage && (
+            <span className="card-stage" title={stage.title}>
+              <span className="dot" style={{ background: stage.color }} />
+              <span>{stage.title}</span>
+            </span>
+          )}
           {cp && (
             <span className="card-stage" title={stage ? `${stage.title} · ${cp.title}` : cp.title}>
               <Diamond size={9} style={{ color: stage?.color ?? 'var(--accent)', flex: 'none' }} />
@@ -149,10 +158,10 @@ export default function TaskCard({
           <span className="dot" style={{ background: p.color }} />
           <span>{p.label}</span>
         </span>
-        {subs.length > 0 && (
-          <span className="meta-item" title={`Подзадачи: ${doneSubs} из ${subs.length}`}>
+        {subCount > 0 && (
+          <span className="meta-item" title={`Подзадачи: ${doneSubs} из ${subCount}`}>
             <CheckSquare size={12} />
-            <span>{doneSubs}/{subs.length}</span>
+            <span>{doneSubs}/{subCount}</span>
           </span>
         )}
         {commentCount > 0 && (
@@ -183,4 +192,4 @@ export default function TaskCard({
       </div>
     </div>
   )
-}
+})

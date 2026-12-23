@@ -3,7 +3,7 @@ import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Minus, Pencil, Plus, X } from 'lucide-react'
-import { useStore, byPos } from '../../store'
+import { usePick, byPos } from '../../store'
 import { uid } from '../../lib/positions'
 import { effectiveTaskStageId } from '../../lib/tasks'
 import type { Checkpoint, Milestone, StageStatus } from '../../data/types'
@@ -148,7 +148,7 @@ function StageNode({
   onEdit: () => void
   onCycleStatus: () => void
 }) {
-  const { add, patch, del } = useStore()
+  const { add, patch, del } = usePick('add', 'patch', 'del')
   const { attributes, listeners, setNodeRef: setSortRef, transform, transition, isDragging } = useSortable({ id: 'stage:' + stage.id })
   const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'drop-stage:' + stage.id, disabled: !isDraggingTask })
   const nodeRef = useRef<HTMLDivElement | null>(null)
@@ -170,7 +170,6 @@ function StageNode({
       id: uid(),
       milestone_id: stage.id,
       title: cpTitle.trim(),
-      target_date: null,
       done: false,
       position: pos,
       created_at: new Date().toISOString(),
@@ -300,7 +299,7 @@ export default function ProjectRoute({
   onAddStage: () => void
   onEditStage: (m: Milestone) => void
 }) {
-  const { milestones, checkpoints, tasks, columns, patch } = useStore()
+  const { milestones, checkpoints, tasks, columns, patch } = usePick('milestones', 'checkpoints', 'tasks', 'columns', 'patch')
   const [collapsed, setCollapsed] = useState(false)
   const [zoom, setZoom] = useState(1)
 

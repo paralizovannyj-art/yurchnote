@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Route, Routes, Navigate, useLocation } from 'react-router-dom'
-import { useStore } from './store'
+import { usePick } from './store'
 import { Sidebar } from './components/Sidebar'
 import { Toasts, useOpenTask, Backdrop } from './components/ui'
 import { ImageLightbox } from './components/ImageLightbox'
@@ -14,7 +14,7 @@ import TaskDrawer from './features/task/TaskDrawer'
 import { createTask } from './lib/tasks'
 
 export default function App() {
-  const { me, ready, loading, loadError, init, signOut } = useStore()
+  const { me, ready, loading, loadError, init, signOut } = usePick('me', 'ready', 'loading', 'loadError', 'init', 'signOut')
   const { open } = useOpenTask()
   const location = useLocation()
 

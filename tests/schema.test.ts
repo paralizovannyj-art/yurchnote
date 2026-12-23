@@ -1,0 +1,102 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { PGlite } from '@electric-sql/pglite'
+import { beforeAll, expect, test } from 'vitest'
+
+// То, что в настоящей базе создаёт сам Supabase
+const PLATFORM = `
+  create role anon; create role authenticated; create role service_role; create role supabase_auth_admin;
+  create schema auth; create schema storage;
+  create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb);
+  create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+  grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (bucket_id text);
+  create publication supabase_realtime;
+`
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const [ANN, BOB, COL1, COL2, MS1, MS2, FOLDER, FOLDER2] = [1, 2, 3, 4, 5, 6, 7, 8].map(id)
+const AT = '2026-12-23T10:00:00.123Z'
+
+let db: PGlite
+const rows = async (sql: string) => (await db.query<Record<string, unknown>>(sql)).rows
+
+beforeAll(async () => {
+  db = new PGlite()
+  await db.exec(PLATFORM)
+  // gen_random_uuid встроена в Postgres, расширение в тестовой базе не нужно
+  await db.exec(readFileSync('supabase/schema.sql', 'utf8').replace(/create extension[^;]+;/, ''))
+  for (const f of readdirSync('supabase/migrations').sort()) {
+    await db.exec(readFileSync('supabase/migrations/' + f, 'utf8'))
+  }
+  await db.exec(`
+    insert into auth.users values ('${ANN}', 'ann@x', '{}'), ('${BOB}', 'bob@x', '{}');
+    insert into columns (id, title) values ('${COL1}', 'a'), ('${COL2}', 'b');
+    insert into milestones (id, title) values ('${MS1}', 'a'), ('${MS2}', 'b');
+    insert into note_folders (id, name) values ('${FOLDER}', 'f'), ('${FOLDER2}', 'g');
+    set test.uid = '${ANN}'; set role authenticated;
+  `)
+}, 60_000)
+
+test('колонка удаляется вместе с переносом задач, в том числе из корзины', async () => {
+  await db.exec(`insert into tasks (id, title, column_id, deleted_at) values
+    ('${id(20)}', 't', '${COL1}', null), ('${id(21)}', 'x', '${COL1}', now())`)
+  await db.exec(`select delete_column('${COL1}', '${COL2}')`)
+  expect(await rows(`select distinct column_id from tasks`)).toEqual([{ column_id: COL2 }])
+  await expect(db.exec(`select delete_column('${COL2}', '${id(99)}')`)).rejects.toThrow('Некуда')
+  expect(await rows(`select 1 from columns where id = '${COL2}'`)).toHaveLength(1)
+})
+
+test('этап удаляется с переносом задач', async () => {
+  await db.exec(`update tasks set milestone_id = '${MS1}'; select delete_milestone('${MS1}', '${MS2}')`)
+  expect(await rows(`select distinct milestone_id from tasks`)).toEqual([{ milestone_id: MS2 }])
+})
+
+test('папка возвращается со своими заметками', async () => {
+  await db.exec(`insert into notes (id, title, folder_id) values ('${id(30)}', 'n', '${FOLDER}'), ('${id(31)}', 'old', '${FOLDER}');
+    update notes set deleted_at = '2026-01-01' where id = '${id(31)}'`)
+  await db.exec(`select delete_folder('${FOLDER}', null, true, '${AT}')`)
+  expect(await rows(`select 1 from notes where deleted_at is null`)).toHaveLength(0)
+  expect(await rows(`select deleted_by from note_folders where id = '${FOLDER}'`)).toEqual([{ deleted_by: ANN }])
+  await db.exec(`select restore_folder('${FOLDER}')`)
+  expect(await rows(`select id from notes where deleted_at is null`)).toEqual([{ id: id(30) }])
+
+  await db.exec(`select delete_folder('${FOLDER}', '${FOLDER2}', false, '${AT}')`)
+  expect(await rows(`select folder_id from notes where id = '${id(30)}'`)).toEqual([{ folder_id: FOLDER2 }])
+  await db.exec(`select restore_folder('${FOLDER}')`)
+  expect(await rows(`select folder_id from notes where id = '${id(30)}'`)).toEqual([{ folder_id: FOLDER }])
+})
+
+test('очистка корзины не трогает живые записи', async () => {
+  await db.exec(`select delete_folder('${FOLDER2}', null, false, '${AT}'); select purge_trash()`)
+  expect(await rows(`select id from notes`)).toEqual([{ id: id(30) }])
+  expect(await rows(`select id from tasks`)).toEqual([{ id: id(20) }])
+  expect(await rows(`select 1 from note_folders where id = '${FOLDER2}'`)).toHaveLength(0)
+})
+
+test('история хранит прежний текст и не засоряется частыми правками', async () => {
+  const edit = (text: string, by = ANN) => db.exec(`update notes set content = '${text}', updated_by = '${by}' where id = '${id(30)}'`)
+  const saved = async () => (await rows(`select content from note_versions order by saved_at, content`)).map((r) => r.content)
+  await edit('первый вариант')
+  expect(await saved()).toEqual([])
+  await edit('первый вариант плюс')
+  await edit('первый вариант плюс ещё')
+  expect(await saved()).toEqual(['первый вариант'])
+  await edit('первый вариант плюс ещё от Боба', BOB)
+  expect(await saved()).toHaveLength(2)
+  await edit('', BOB)
+  expect(await saved()).toContain('первый вариант плюс ещё от Боба')
+  await db.exec(`reset role; insert into note_versions (note_id, title, content, created_at, saved_at)
+    select '${id(30)}', '', 'v', now(), now() - interval '1 day' from generate_series(1, 80);
+    update notes set content = 'a long text', updated_by = '${ANN}' where id = '${id(30)}';
+    update notes set content = 'b', updated_by = '${BOB}' where id = '${id(30)}'; set role authenticated`)
+  expect(await saved()).toHaveLength(50)
+  expect(await saved()).toContain('a long text')
+})
+
+test('без входа нет доступа, чужую историю нельзя стереть', async () => {
+  await expect(db.exec(`delete from note_versions`)).rejects.toThrow('permission denied')
+  await db.exec('set role anon')
+  await expect(db.exec(`select * from note_versions`)).rejects.toThrow('permission denied')
+  await expect(db.exec(`select purge_trash()`)).rejects.toThrow('permission denied')
+  await db.exec('set role authenticated')
+})

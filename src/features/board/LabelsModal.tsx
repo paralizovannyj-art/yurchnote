@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
-import { useStore } from '../../store'
+import { usePick } from '../../store'
 import { Modal, PALETTE, Swatches } from '../../components/ui'
 import { uid } from '../../lib/positions'
 
@@ -13,7 +13,7 @@ export default function LabelsModal({
   onSelectFilter?: (labelId: string) => void
   onClose: () => void
 }) {
-  const { labels, tasks, add, patch, del } = useStore()
+  const { labels, tasks, add, patch, del } = usePick('labels', 'tasks', 'add', 'patch', 'del')
   const [name, setName] = useState('')
   const [color, setColor] = useState(() => PALETTE[labels.length % PALETTE.length])
   const [confirmId, setConfirmId] = useState<string | null>(null)

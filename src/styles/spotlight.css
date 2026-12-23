@@ -1,0 +1,222 @@
+/* ===== Кнопка поиска в сайдбаре и окно Spotlight (Ctrl + K) ===== */
+.sidebar-search-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  margin-bottom: 4px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--highlight);
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+.sidebar-search-btn:hover {
+  color: var(--text);
+  background: var(--hover);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--stroke));
+}
+.sidebar-search-btn span {
+  flex: 1;
+  text-align: left;
+}
+.sidebar-search-btn kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--hover);
+  border: 1px solid var(--stroke);
+  color: var(--muted);
+}
+@media (max-width: 768px) {
+  .sidebar-search-btn {
+    justify-content: center;
+    padding: 8px;
+  }
+  .sidebar-search-btn span,
+  .sidebar-search-btn kbd {
+    display: none;
+  }
+}
+
+.spotlight-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: min(12vh, 96px) 16px 24px;
+  background: rgba(6, 8, 16, 0.48);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+[data-theme='light'] .spotlight-overlay {
+  background: rgba(18, 24, 48, 0.24);
+}
+.spotlight-modal {
+  width: min(620px, 100%);
+  max-height: min(72vh, 560px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  overflow: hidden;
+  background: linear-gradient(180deg, var(--sheen), transparent 40%), var(--glass-strong);
+  -webkit-backdrop-filter: blur(36px) saturate(195%);
+  backdrop-filter: blur(36px) saturate(195%);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--highlight), 0 28px 72px rgba(0, 0, 0, 0.48);
+  animation: springPop 170ms cubic-bezier(0.2, 0.9, 0.3, 1.06);
+}
+.spotlight-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--stroke);
+}
+.spotlight-search-ic {
+  color: var(--accent);
+  flex: none;
+}
+.spotlight-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  font-size: 15.5px;
+  font-weight: 500;
+  color: var(--text);
+}
+.spotlight-input:focus { outline: none; }
+.spotlight-input::placeholder { color: var(--muted); opacity: 0.72; }
+.spotlight-kbd {
+  flex: none;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 7px;
+  color: var(--muted);
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+}
+.spotlight-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 8px 10px;
+}
+.spotlight-group {
+  font-size: 11px;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  padding: 8px 10px 4px;
+}
+.spotlight-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  text-align: left;
+  color: var(--text);
+  transition: background 110ms ease;
+}
+.spotlight-item.active,
+.spotlight-item:hover {
+  background: color-mix(in srgb, var(--accent-soft) 72%, var(--hover));
+}
+.spotlight-ic {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 8px;
+  display: inline-grid;
+  place-items: center;
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+  color: var(--text);
+}
+.spotlight-emoji {
+  font-size: 14px;
+  line-height: 1;
+}
+.spotlight-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.spotlight-title {
+  font-size: 13.5px;
+  font-weight: 580;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spotlight-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.spotlight-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--muted);
+  background: var(--glass-soft);
+  border: 1px solid var(--stroke);
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spotlight-enter-ic {
+  flex: none;
+  color: var(--accent);
+}
+.spotlight-empty {
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.spotlight-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--stroke);
+  font-size: 11.5px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--glass-soft) 72%, transparent);
+}
+.spotlight-foot kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 5px;
+  margin-right: 3px;
+  border-radius: 5px;
+  background: var(--hover);
+  border: 1px solid var(--stroke);
+  color: var(--text);
+}

@@ -1,4 +1,5 @@
--- Выполните этот файл целиком в Supabase → SQL Editor
+-- Исходная схема. В новой базе выполните этот файл целиком в Supabase → SQL Editor,
+-- затем по порядку все файлы из папки migrations. Дальнейшие изменения схемы — только новыми миграциями.
 
 create extension if not exists "pgcrypto";
 

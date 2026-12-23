@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import { api } from '../../data'
 import { useStore } from '../../store'
-import { prio } from '../ui'
+import { Avatar, prio } from '../ui'
 import { createTask } from '../../lib/tasks'
 import { isMoodboardContent } from '../../lib/moodboard'
 import { uid } from '../../lib/positions'
@@ -45,6 +45,7 @@ export interface RichEditorHandle {
 }
 
 type PopupState =
+  | { kind: 'mention'; from: number; to: number; query: string; left: number; top: number }
   | { kind: 'slash'; from: number; to: number; query: string; left: number; top: number }
   | { kind: 'wiki'; from: number; to: number; query: string; left: number; top: number }
 
@@ -63,7 +64,7 @@ type WikiOption =
   | { kind: 'create-note'; title: string }
   | { kind: 'create-task'; title: string }
 
-function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
+function detectTrigger(editor: Editor, allowSlash: boolean, allowMentions: boolean): PopupState | null {
   if (!editor.isEditable || !editor.state.selection.empty) return null
   const { $from } = editor.state.selection
   const parentText = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
@@ -82,6 +83,21 @@ function detectTrigger(editor: Editor, allowSlash: boolean): PopupState | null {
         query,
         left: Math.min(coords.left, window.innerWidth - 300),
         top: Math.min(coords.bottom + 6, window.innerHeight - 320),
+      }
+    }
+  }
+
+  if (allowMentions) {
+    const m = parentText.match(/(?:^|[\s(])@([^\s@]*)$/)
+    if (m) {
+      const coords = editor.view.coordsAtPos($from.pos)
+      return {
+        kind: 'mention',
+        from: $from.pos - m[1].length - 1,
+        to: $from.pos,
+        query: m[1],
+        left: Math.min(coords.left, window.innerWidth - 280),
+        top: Math.min(coords.bottom + 6, window.innerHeight - 220),
       }
     }
   }
@@ -159,6 +175,7 @@ export function RichDocEditor({
   const tasks = useStore((s) => s.tasks)
   const notes = useStore((s) => s.notes)
   const noteFolders = useStore((s) => s.note_folders)
+  const profiles = useStore((s) => s.profiles)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [fileAccept, setFileAccept] = useState(ALL_MEDIA_ACCEPT)
   const [dragOver, setDragOver] = useState(false)
@@ -404,6 +421,21 @@ export function RichDocEditor({
     return out
   }, [popup, notes, noteFolders, tasks])
 
+  const filteredPeople = useMemo(() => {
+    if (popup?.kind !== 'mention') return []
+    const q = popup.query.toLowerCase()
+    return profiles.filter((p) => p.name.toLowerCase().includes(q)).slice(0, 8)
+  }, [popup, profiles])
+  const filteredPeopleRef = useRef(filteredPeople)
+  filteredPeopleRef.current = filteredPeople
+  const applyMention = (ed: Editor, name: string) => {
+    const cur = popupRef.current
+    if (cur) ed.chain().focus().deleteRange({ from: cur.from, to: cur.to }).insertContent({ type: 'text', text: `@${name} ` }).run()
+    setPopup(null)
+  }
+  const applyMentionRef = useRef(applyMention)
+  applyMentionRef.current = applyMention
+
   const filteredSlashRef = useRef(filteredSlash)
   filteredSlashRef.current = filteredSlash
   const filteredWikiRef = useRef(filteredWiki)
@@ -496,6 +528,22 @@ export function RichDocEditor({
           }
         }
 
+        if (curPopup.kind === 'mention') {
+          const list = filteredPeopleRef.current
+          if (list.length === 0) return false
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault()
+            const step = event.key === 'ArrowDown' ? 1 : -1
+            setMenuIdx((i) => (i + step + list.length) % list.length)
+            return true
+          }
+          if (event.key === 'Enter' || event.key === 'Tab') {
+            event.preventDefault()
+            applyMentionRef.current(editorRef.current, list[Math.min(menuIdxRef.current, list.length - 1)].name)
+            return true
+          }
+        }
+
         if (curPopup.kind === 'wiki') {
           const list = filteredWikiRef.current
           if (list.length === 0) return false
@@ -520,17 +568,19 @@ export function RichDocEditor({
         return false
       },
     },
-    onUpdate({ editor: ed }) {
+    onUpdate({ editor: ed, transaction }) {
+      // setEditable тоже шлёт update: без этой проверки заметка сохранялась от одного открытия
+      if (!transaction.docChanged) return
       const md = docToMarkdown(ed.getJSON())
       lastEmittedRef.current = md
       onChangeRef.current?.(md)
       onHeadingsRef.current?.(extractHeadings(ed))
-      const trig = detectTrigger(ed, allowSlash)
+      const trig = detectTrigger(ed, allowSlash, variant === 'comment')
       setPopup(trig)
       if (trig) setMenuIdx(0)
     },
     onSelectionUpdate({ editor: ed }) {
-      const trig = detectTrigger(ed, allowSlash)
+      const trig = detectTrigger(ed, allowSlash, variant === 'comment')
       setPopup(trig)
       if (trig) setMenuIdx(0)
     },
@@ -573,7 +623,6 @@ export function RichDocEditor({
         title: opt.title,
         content: '',
         icon: '📄',
-        folder: '',
         folder_id: null,
         pinned: false,
         position: maxPos + 1,
@@ -813,6 +862,24 @@ export function RichDocEditor({
                 <span className="slash-label">{cmd.label}</span>
                 <span className="slash-hint">{cmd.hint}</span>
               </span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+
+      {popup?.kind === 'mention' && filteredPeople.length > 0 && createPortal(
+        <div className="slash-menu glass" style={{ left: popup.left, top: popup.top }}>
+          <div className="slash-head">Участники</div>
+          {filteredPeople.map((p, idx) => (
+            <button
+              key={p.id}
+              type="button"
+              className={'slash-item' + (idx === menuIdx ? ' on' : '')}
+              onMouseDown={(e) => { e.preventDefault(); applyMention(editor, p.name) }}
+            >
+              <Avatar user={p} size={20} />
+              <span className="slash-label">{p.name}</span>
             </button>
           ))}
         </div>,

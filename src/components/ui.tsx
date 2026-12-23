@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { RotateCcw } from 'lucide-react'
@@ -77,15 +78,17 @@ export function EscGuard({ onClose }: { onClose: () => void }) {
   return null
 }
 
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: ReactNode }) {
   useEsc(onClose)
-  return (
+  // В body: иначе окно остаётся внутри стеклянной панели, из которой его открыли
+  return createPortal(
     <div className="overlay center" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog">
+      <div className={'modal' + (wide ? ' wide' : '')} role="dialog" aria-label={title}>
         <h2>{title}</h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

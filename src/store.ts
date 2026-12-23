@@ -1,10 +1,16 @@
 import { create } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import { api } from './data'
 import { stripNoteSyntax } from './lib/textColors'
 import { mediaKindFromSrc } from './lib/media'
 import { mergeText } from './lib/merge'
+import { moveLegacyTrash } from './lib/legacyTrash'
+import { findMentions } from './lib/mentions'
+import { abandonedOutboxes, closeOutbox, openOutbox, saveOutbox, type Outbox } from './lib/outbox'
 import { uid } from './lib/positions'
 import {
+  SaveError,
+  SOFT_TABLES,
   TABLES,
   TEXT_FIELD,
   type ChangeEvent,
@@ -13,9 +19,10 @@ import {
   type NoteFolder,
   type Notification,
   type NotificationType,
+  type Operations,
   type Profile,
   type Snapshot,
-  type Subtask,
+  type SoftTable,
   type TableName,
   type Tables,
   type Task,
@@ -35,65 +42,7 @@ export type ToastOptions = {
   duration?: number
 }
 
-export type TrashEntry =
-  | {
-      id: string
-      kind: 'task'
-      title: string
-      deletedAt: string
-      task: Task
-      subtasks: Subtask[]
-      comments: Comment[]
-      linkedFromTaskIds: string[]
-    }
-  | {
-      id: string
-      kind: 'note'
-      title: string
-      icon: string
-      deletedAt: string
-      note: Note
-    }
-  | {
-      id: string
-      kind: 'folder'
-      title: string
-      icon: string
-      deletedAt: string
-      folder: NoteFolder
-      reassignedNotes: { id: string; prevFolderId: string | null; prevFolderName: string }[]
-      deletedNotes: Note[]
-    }
-
-const TRASH_KEY = 'yurchnote-trash-v1'
-const trashKey = (userId: string) => `${TRASH_KEY}:${userId}`
-const MAX_TRASH = 20
-
-function loadTrash(userId: string): TrashEntry[] {
-  try {
-    // Раньше корзина была общей для всех: отдаём её первому вошедшему
-    const legacy = localStorage.getItem(TRASH_KEY)
-    if (legacy !== null) {
-      if (localStorage.getItem(trashKey(userId)) === null) localStorage.setItem(trashKey(userId), legacy)
-      localStorage.removeItem(TRASH_KEY)
-    }
-    const raw = localStorage.getItem(trashKey(userId))
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? (parsed as TrashEntry[]).slice(0, MAX_TRASH) : []
-  } catch {
-    return []
-  }
-}
-
-function saveTrash(userId: string | undefined, items: TrashEntry[]) {
-  if (!userId) return
-  try {
-    localStorage.setItem(trashKey(userId), JSON.stringify(items.slice(0, MAX_TRASH)))
-  } catch {
-    // ignore storage quota errors
-  }
-}
+export type Trash = { [K in SoftTable]: Tables[K][] }
 
 interface State extends Snapshot {
   me: Profile | null
@@ -102,8 +51,11 @@ interface State extends Snapshot {
   loadError: string | null
   /** Тексты, которые не удалось записать: ключ «таблица:id» */
   unsaved: Record<string, true>
+  /** Новые записи и правки, которые ещё не дошли до базы: ключ «таблица:id» */
+  unsent: Record<string, true>
   toasts: Toast[]
-  trash: TrashEntry[]
+  /** Общая корзина: удалённые записи, которых нет в основных списках */
+  trash: Trash
   completedTasks: Record<string, number>
   completedCols: Record<string, number>
   init(): Promise<void>
@@ -118,12 +70,14 @@ interface State extends Snapshot {
   deleteFolderWithNotes(folderId: string): void
   deleteColumnMoveTasks(colId: string, targetColId: string): void
   deleteMilestoneMoveTasks(milestoneId: string, fallbackStageId: string): void
-  restoreTrash(entryId: string): Promise<void>
-  removeTrash(entryId: string): void
+  restoreTrash(table: SoftTable, id: string): void
+  /** Стирает запись из корзины навсегда */
+  removeTrash(table: SoftTable, id: string): void
   clearTrash(): void
 }
 
 const empty = Object.fromEntries(TABLES.map((t) => [t, []])) as unknown as Snapshot
+const emptyTrash: Trash = { tasks: [], notes: [], note_folders: [] }
 let unsub: (() => void) | null = null
 let tid = 0
 
@@ -138,6 +92,7 @@ function commentPreview(raw: string): string {
   return cleaned.length > 140 ? cleaned.slice(0, 140).trimEnd() + '…' : cleaned
 }
 
+const isSoftTable = (t: TableName): t is SoftTable => (SOFT_TABLES as readonly string[]).includes(t)
 const isTextTable = (t: TableName): t is TextTable => t === 'notes' || t === 'tasks'
 const RETRY_DELAY = 8000
 const PENDING_TTL = 15000
@@ -161,6 +116,31 @@ type TextSync = {
   seen: string[]
   queue: { text?: string; version: string }[]
 }
+/** Новая запись в очереди на отправку */
+type QueuedInsert = {
+  table: TableName
+  id: string
+  /** Уже отправляли: запись могла дойти до базы, даже если ответа не было */
+  attempted: boolean
+  /** Строка точно есть в базе: осталось досохранить правки, сделанные за время отправки */
+  stored: Record<string, unknown> | null
+}
+type Row = { id: string } & Record<string, unknown>
+/** Строка с этим id, даже если она лежит в корзине */
+const findRow = (s: State, table: TableName, id: string): Row | undefined =>
+  (s[table] as unknown as Row[]).find((r) => r.id === id) ??
+  (isSoftTable(table) ? (s.trash[table] as unknown as Row[]).find((r) => r.id === id) : undefined)
+
+/** Раскладывает снимок базы: удалённые записи уходят в корзину */
+function splitTrash(snap: Snapshot): Snapshot & { trash: Trash } {
+  const out = { ...snap, trash: { ...emptyTrash } }
+  for (const t of SOFT_TABLES) {
+    const rows = snap[t] as unknown as Row[]
+    out[t] = rows.filter((r) => !r.deleted_at) as never
+    out.trash[t] = rows.filter((r) => r.deleted_at) as never
+  }
+  return out
+}
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
 
 export const useStore = create<State>((set, get) => {
@@ -183,7 +163,7 @@ export const useStore = create<State>((set, get) => {
   }
 
   const currentText = (table: TextTable, id: string): string | undefined => {
-    const row = (get()[table] as { id: string }[]).find((r) => r.id === id) as Record<string, unknown> | undefined
+    const row = findRow(get(), table, id)
     return row && String(row[TEXT_FIELD[table]] ?? '')
   }
 
@@ -316,6 +296,177 @@ export const useStore = create<State>((set, get) => {
     drainText(key)
   }
 
+  // Новые записи уходят по одной и по порядку: комментарий не должен обогнать свою задачу
+  let inserts: QueuedInsert[] = []
+  let flushing = false
+
+  const localRow = (table: TableName, id: string) => findRow(get(), table, id)
+  const isQueued = (table: TableName, id: string) => inserts.some((q) => q.table === table && q.id === id)
+
+  const sendInsert = async (q: QueuedInsert, forSession: number): Promise<void> => {
+    const { table, id } = q
+    const field = isTextTable(table) ? TEXT_FIELD[table] : null
+    if (!q.stored) {
+      const row = localRow(table, id)
+      if (!row) {
+        // Удалили раньше, чем пришло подтверждение
+        if (q.attempted) await track(api.remove(table, id))
+        return
+      }
+      q.attempted = true
+      try {
+        await track(api.insert(table, row as never))
+        if (forSession !== session) return
+        if (isTextTable(table)) rememberText(table, row as TextRow)
+        q.stored = row
+      } catch (err) {
+        if (!(err instanceof SaveError) || err.reason !== 'duplicate') throw err
+        if (forSession !== session) return
+        // Прошлая попытка дошла, но ответ потерялся: какая именно версия записалась, неизвестно
+        if (isTextTable(table)) {
+          const fresh = await track(api.loadText(table, id))
+          if (forSession !== session) return
+          if (fresh) texts.set(table + ':' + id, newSync(fresh.text, fresh.version))
+        }
+        q.stored = {}
+      }
+    }
+    for (;;) {
+      const row = localRow(table, id)
+      if (!row) {
+        await track(api.remove(table, id))
+        return
+      }
+      const stored = q.stored
+      const changed = Object.entries(row).filter(([f, v]) => !SERVER_FIELDS.has(f) && f !== field && !same(v, stored[f]))
+      if (changed.length === 0) return
+      await db.update(table, id, Object.fromEntries(changed) as never)
+      if (forSession !== session) return
+      q.stored = row
+    }
+  }
+
+  // Правки, которые не ушли из-за связи: при повторе отправляется последнее значение поля
+  const dirty = new Map<string, { table: TableName; id: string; fields: Set<string> }>()
+  let stalled = false
+
+  const publishUnsent = () => {
+    const keys = [...(stalled ? inserts.map((q) => q.table + ':' + q.id) : []), ...dirty.keys()]
+    const cur = get().unsent
+    if (keys.length === Object.keys(cur).length && keys.every((k) => cur[k])) return
+    set({ unsent: Object.fromEntries(keys.map((k) => [k, true as const])) })
+  }
+  const setStalled = (on: boolean) => { stalled = on; publishUnsent() }
+
+  const markDirty = (table: TableName, id: string, fields: string[], err: Error) => {
+    if (Object.keys(get().unsent).length === 0) get().toast('Не удалось отправить, пробуем ещё раз: ' + err.message)
+    const entry = dirty.get(table + ':' + id) ?? { table, id, fields: new Set<string>() }
+    fields.forEach((f) => entry.fields.add(f))
+    dirty.set(table + ':' + id, entry)
+    publishUnsent()
+    scheduleRetry()
+  }
+
+  const flushDirty = async () => {
+    const forSession = session
+    for (const [key, entry] of [...dirty]) {
+      const row = localRow(entry.table, entry.id)
+      const patch = row && Object.fromEntries([...entry.fields].map((f) => [f, row[f]]))
+      try {
+        if (patch) await db.update(entry.table, entry.id, patch as never)
+        if (forSession !== session) return
+      } catch (err) {
+        if (forSession !== session || isOffline(err)) return
+        dirty.delete(key)
+        publishUnsent()
+        get().toast('Не удалось сохранить: ' + (err as Error).message)
+        void resync(session)
+        continue
+      }
+      // Пока отправляли, поле могли поменять ещё раз
+      const now = localRow(entry.table, entry.id)
+      for (const f of [...entry.fields]) if (!now || !patch || same(now[f], patch[f])) entry.fields.delete(f)
+      if (entry.table === 'tasks' && typeof patch?.assignee_id === 'string') notify(patch.assignee_id, entry.id, 'assigned')
+      if (entry.fields.size === 0) dirty.delete(key)
+      publishUnsent()
+    }
+  }
+
+  /** Ошибка пройдёт сама. В демо-режиме повторять незачем: там переполняется память браузера. */
+  const isOffline = (err: unknown) =>
+    err instanceof SaveError ? err.reason === 'offline' : api.mode === 'supabase'
+
+  const flushInserts = async () => {
+    if (flushing) return
+    flushing = true
+    const forSession = session
+    try {
+      while (inserts.length > 0) {
+        const q = inserts[0]
+        try {
+          await sendInsert(q, forSession)
+          if (forSession !== session) return
+        } catch (err) {
+          if (forSession !== session) return
+          if (isOffline(err)) {
+            if (Object.keys(get().unsent).length === 0) {
+              get().toast('Не удалось отправить, пробуем ещё раз: ' + (err as Error).message)
+            }
+            setStalled(true)
+            scheduleRetry()
+            return
+          }
+          inserts.shift()
+          rejectInsert(q, err as Error)
+          continue
+        }
+        inserts.shift()
+        const row = localRow(q.table, q.id)
+        if (!row) continue
+        if (isTextTable(q.table)) void saveText(q.table + ':' + q.id)
+        notifyInserted(q.table, row)
+      }
+      setStalled(false)
+    } finally {
+      flushing = false
+      if (forSession !== session && inserts.length > 0) void flushInserts()
+    }
+  }
+
+  /** База отказалась принять запись: повторять бесполезно, убираем её с экрана. */
+  const rejectInsert = (q: QueuedInsert, err: Error) => {
+    const row = localRow(q.table, q.id)
+    if (!row) return
+    if (q.stored) {
+      // Сама запись в базе есть, не прошла только последующая правка
+      get().toast('Не удалось сохранить: ' + err.message)
+      return
+    }
+    apply({ table: q.table, type: 'DELETE', row: { id: q.id } })
+    const text = q.table === 'comments' ? String(row.body) : ''
+    get().toast('Не удалось сохранить: ' + err.message, text ? {
+      actionLabel: 'Скопировать текст',
+      duration: 12000,
+      onAction: () => { void navigator.clipboard.writeText(text) },
+    } : undefined)
+  }
+
+  const notifyInserted = (table: TableName, row: unknown) => {
+    if (table === 'tasks') {
+      const t = row as Task
+      if (t.assignee_id) notify(t.assignee_id, t.id, 'assigned')
+    } else if (table === 'comments') {
+      const c = row as Comment
+      const task = get().tasks.find((t) => t.id === c.task_id)
+      if (!task) return
+      const mentioned = new Set(findMentions(c.body, get().profiles))
+      const recipients = new Set([task.assignee_id, task.created_by].filter((x): x is string => !!x && !mentioned.has(x)))
+      const preview = commentPreview(c.body)
+      mentioned.forEach((recipientId) => notify(recipientId, task.id, 'mention', preview))
+      recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
+    }
+  }
+
   const track = <T,>(p: Promise<T>): Promise<T> => {
     inFlight++
     changeSeq++
@@ -345,18 +496,6 @@ export const useStore = create<State>((set, get) => {
     },
   }
 
-  /** Повторяет вставку без ошибки, если строка уже есть в базе. */
-  const insertOnce = async <K extends TableName>(table: K, row: Tables[K]) => {
-    try {
-      await db.insert(table, row)
-    } catch (err) {
-      if (!/duplicate key/i.test((err as Error).message)) throw err
-    }
-    if (!(get()[table] as { id: string }[]).some((r) => r.id === row.id)) {
-      apply({ table, type: 'INSERT', row: row as never })
-    }
-  }
-
   const setUnsaved = (key: string, on: boolean) => {
     if (!!get().unsaved[key] === on) return
     set((s) => {
@@ -374,12 +513,14 @@ export const useStore = create<State>((set, get) => {
 
   const retryUnsaved = async () => {
     clearTimeout(retryTimer)
+    await flushInserts()
+    await flushDirty()
     for (const key of Object.keys(get().unsaved)) {
       const [table, id] = splitKey(key)
       if (currentText(table, id) === undefined) setUnsaved(key, false)
       else await saveText(key)
     }
-    if (Object.keys(get().unsaved).length > 0) scheduleRetry()
+    if (stalled || dirty.size > 0 || Object.keys(get().unsaved).length > 0) scheduleRetry()
   }
 
   /** Перечитывает базу после подключения: события за время обрыва связи не приходят. */
@@ -388,6 +529,7 @@ export const useStore = create<State>((set, get) => {
     if (forSession !== session) return
     if (inFlight > 0) { again(); return }
     const seq = changeSeq
+    const queued = [...inserts]
     let snap: Snapshot
     try {
       snap = await api.loadAll()
@@ -412,22 +554,44 @@ export const useStore = create<State>((set, get) => {
       })
     const notes = mergeRows('notes', snap.notes as unknown as TextRow[]) as unknown as Note[]
     const tasks = mergeRows('tasks', snap.tasks as unknown as TextRow[]) as unknown as Task[]
-    set((s) => ({ ...snap, notes, tasks, me: snap.profiles.find((p) => p.id === s.me?.id) ?? s.me }))
+    const next: Snapshot = { ...snap, notes, tasks }
+    // Неотправленного в снимке нет: оставляем свои значения на экране
+    for (const [key, { table, id, fields }] of dirty) {
+      const mine = localRow(table, id)
+      const rows = next[table] as unknown as Row[]
+      if (!mine || !rows.some((r) => r.id === id)) { dirty.delete(key); continue }
+      const own = Object.fromEntries([...fields].map((f) => [f, mine[f]]))
+      next[table] = rows.map((r) => (r.id === id ? { ...r, ...own } : r)) as never
+    }
+    for (const q of queued) {
+      const row = localRow(q.table, q.id)
+      if (row) next[q.table] = [...(next[q.table] as { id: string }[]).filter((r) => r.id !== q.id), row] as never
+    }
+    set((s) => ({ ...splitTrash(next), me: snap.profiles.find((p) => p.id === s.me?.id) ?? s.me }))
+    publishUnsent()
     void retryUnsaved()
   }
 
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => { void retryUnsaved() })
     window.addEventListener('beforeunload', (e) => {
-      if (Object.keys(get().unsaved).length > 0) e.preventDefault()
+      if (inserts.length > 0 || dirty.size > 0 || Object.keys(get().unsaved).length > 0) e.preventDefault()
     })
+    window.addEventListener('pagehide', () => persist())
   }
 
   /** Событие из базы: отбрасывает поля, поверх которых уже отправлено более новое значение. */
   const applyRemote = (e: ChangeEvent) => {
     changeSeq++
     const key = e.table + ':' + e.row.id
-    if (e.type === 'DELETE') { texts.delete(key); apply(e); return }
+    if (e.type === 'DELETE') {
+      texts.delete(key)
+      if (dirty.delete(key)) publishUnsent()
+      apply(e)
+      return
+    }
+    // Эхо собственной вставки: на экране уже может быть более новая версия
+    if (e.type === 'INSERT' && isQueued(e.table, e.row.id) && localRow(e.table, e.row.id)) return
     const row = { ...e.row }
     const fields = pending.get(key)
     fields?.forEach((entry, f) => {
@@ -437,6 +601,7 @@ export const useStore = create<State>((set, get) => {
       else delete row[f]
     })
     if (fields?.size === 0) pending.delete(key)
+    dirty.get(key)?.fields.forEach((f) => { delete row[f] })
     if (!isTextTable(e.table)) { apply({ ...e, row }); return }
     if (currentText(e.table, e.row.id) === undefined) {
       if (typeof row[TEXT_FIELD[e.table]] === 'string') rememberText(e.table, row as TextRow)
@@ -450,17 +615,27 @@ export const useStore = create<State>((set, get) => {
 
   const apply = (e: ChangeEvent) =>
     set((s) => {
-      const arr = s[e.table] as { id: string }[]
-      let next: unknown[]
-      if (e.type === 'DELETE') next = arr.filter((r) => r.id !== e.row.id)
-      else if (arr.some((r) => r.id === e.row.id)) next = arr.map((r) => (r.id === e.row.id ? { ...r, ...e.row } : r))
-      else next = [...arr, e.row]
-      const patchState: Partial<State> = { [e.table]: next } as Partial<State>
+      const { table } = e
+      const id = e.row.id
+      let next = s[table] as { id: string }[]
+      let trash = s.trash
+      const upsert = (rows: { id: string }[], row: { id: string }) =>
+        rows.some((r) => r.id === id) ? rows.map((r) => (r.id === id ? row : r)) : [...rows, row]
+      const without = (rows: { id: string }[]) => (rows.some((r) => r.id === id) ? rows.filter((r) => r.id !== id) : rows)
+      const row = e.type === 'DELETE' ? null : { ...findRow(s, table, id), ...e.row }
+      if (isSoftTable(table)) {
+        const old = trash[table] as { id: string }[]
+        const bin = row?.deleted_at ? upsert(old, row) : without(old)
+        if (bin !== old) trash = { ...trash, [table]: bin }
+        next = row && !row.deleted_at ? upsert(next, row) : without(next)
+      } else {
+        next = row ? upsert(next, row) : without(next)
+      }
+      const patchState: Partial<State> = { [table]: next, trash } as Partial<State>
       if (e.table === 'profiles' && s.me?.id === e.row.id && e.type !== 'DELETE') {
         patchState.me = { ...s.me, ...(e.row as Partial<Profile>) }
       }
       if (e.type === 'DELETE') {
-        const id = e.row.id
         if (e.table === 'tasks') {
           patchState.subtasks = s.subtasks.filter((x) => x.task_id !== id)
           patchState.comments = s.comments.filter((x) => x.task_id !== id)
@@ -485,13 +660,90 @@ export const useStore = create<State>((set, get) => {
       return patchState
     })
 
+  /** Записывает в браузер всё, что ещё не дошло до базы. */
+  const persist = () => {
+    clearTimeout(persistTimer)
+    persistTimer = undefined
+    const me = get().me
+    if (!me || !get().ready || api.mode !== 'supabase') return
+    const box: Outbox = { inserts: [], fields: [], texts: [] }
+    for (const q of inserts) {
+      const row = localRow(q.table, q.id)
+      if (row) box.inserts.push({ table: q.table, row })
+    }
+    for (const { table, id, fields } of dirty.values()) {
+      const row = localRow(table, id)
+      if (row) box.fields.push({ table, id, patch: Object.fromEntries([...fields].map((f) => [f, row[f]])) })
+    }
+    for (const [key, st] of texts) {
+      const [table, id] = splitKey(key)
+      const text = currentText(table, id)
+      if (text !== undefined && text !== st.text && !isQueued(table, id)) box.texts.push({ table, id, text, base: st.text, version: st.version })
+    }
+    saveOutbox(me.id, box)
+  }
+  let persistTimer: ReturnType<typeof setTimeout> | undefined
+  const persistSoon = () => { persistTimer ??= setTimeout(persist, 300) }
+
+  /** Забирает неотправленное из закрытых вкладок. */
+  const adoptOutboxes = async (me: Profile) => {
+    const forSession = session
+    const boxes = await abandonedOutboxes(me.id)
+    if (forSession !== session || boxes.length === 0) return
+    for (const { box } of boxes) {
+      for (const { table, row } of box.inserts) {
+        // Запись дошла, просто ответ не успел вернуться
+        if (localRow(table, row.id)) continue
+        inserts.push({ table, id: row.id, attempted: true, stored: null })
+        apply({ table, type: 'INSERT', row })
+      }
+      for (const { table, id, patch } of box.fields) {
+        if (!localRow(table, id)) continue
+        dirty.set(table + ':' + id, { table, id, fields: new Set([...(dirty.get(table + ':' + id)?.fields ?? []), ...Object.keys(patch)]) })
+        apply({ table, type: 'UPDATE', row: { ...patch, id } })
+      }
+      for (const { table, id, text, base, version } of box.texts) {
+        const now = currentText(table, id)
+        if (now === undefined || now === text || isQueued(table, id)) continue
+        const key = table + ':' + id
+        texts.set(key, newSync(base, version))
+        apply({ table, type: 'UPDATE', row: { id, [TEXT_FIELD[table]]: text } })
+        setUnsaved(key, true)
+      }
+    }
+    publishUnsent()
+    persist()
+    boxes.forEach((b) => b.drop())
+    get().toast('Отправляем то, что не успело сохраниться в прошлый раз')
+    void retryUnsaved()
+  }
+
+  const importLegacyTrash = async (me: Profile, snap: Snapshot) => {
+    try {
+      await moveLegacyTrash(me.id, snap, async ({ table, row }) => {
+        await track(api.insert(table, row as never)).catch((err) => {
+          if (!(err instanceof SaveError) || err.reason !== 'duplicate') throw err
+        })
+        if (isTextTable(table)) rememberText(table, row as TextRow)
+        apply({ table, type: 'INSERT', row })
+      })
+    } catch {
+      // Старая корзина остаётся в браузере до следующего входа
+    }
+  }
+
   const resetSession = () => {
+    persist()
+    closeOutbox()
     unsub?.(); unsub = null
     session++
     pending.clear()
     texts.clear()
+    inserts = []
+    dirty.clear()
+    stalled = false
     clearTimeout(retryTimer)
-    set({ ...empty, me: null, ready: false, loading: false, loadError: null, trash: [], unsaved: {}, toasts: [] })
+    set({ ...empty, me: null, ready: false, loading: false, loadError: null, trash: emptyTrash, unsaved: {}, unsent: {}, toasts: [] })
   }
 
   const start = async (me: Profile) => {
@@ -501,10 +753,13 @@ export const useStore = create<State>((set, get) => {
       texts.clear()
       snap.notes.forEach((n) => rememberText('notes', n as unknown as TextRow))
       snap.tasks.forEach((t) => rememberText('tasks', t as unknown as TextRow))
-      set({ ...snap, me, trash: loadTrash(me.id), ready: true, loading: false })
+      openOutbox()
+      set({ ...splitTrash(snap), me, ready: true, loading: false })
       unsub?.()
       const current = ++session
       unsub = api.subscribe(applyRemote, resetSession, () => { void resync(current) })
+      if (api.mode === 'supabase') void adoptOutboxes(me)
+      void importLegacyTrash(me, snap)
     } catch (err) {
       set({ loading: false, loadError: (err as Error).message || 'Неизвестная ошибка' })
     }
@@ -526,21 +781,62 @@ export const useStore = create<State>((set, get) => {
     db.insert('notifications', row).catch(() => {})
   }
 
-  const pushTrash = (entry: TrashEntry) => {
-    set((s) => {
-      const next = [entry, ...s.trash.filter((x) => x.id !== entry.id)].slice(0, MAX_TRASH)
-      saveTrash(s.me?.id, next)
-      return { trash: next }
+  /** Меняет несколько строк на экране и выполняет операцию в базе. При ошибке возвращает всё как было. */
+  const runOperation = <K extends keyof Operations>(
+    op: K, args: Operations[K], changes: ChangeEvent[], failed: string,
+  ) => {
+    const before = changes.map((c) => ({ table: c.table, id: c.row.id, row: localRow(c.table, c.row.id), change: c }))
+    const checkpoints = get().checkpoints
+    changes.forEach(apply)
+    return track(api.run(op, args)).then(() => true, (err: Error) => {
+      for (const b of before) {
+        if (!b.row) continue
+        const now = localRow(b.table, b.id)
+        // Возвращаем только изменённые поля: остальное могли поправить за это время
+        const row = b.change.type === 'DELETE' || !now
+          ? b.row
+          : { id: b.id, ...Object.fromEntries(Object.keys(b.change.row).map((f) => [f, b.row![f] ?? null])) }
+        apply({ table: b.table, type: 'UPDATE', row: row as Row })
+      }
+      if (op === 'delete_milestone') {
+        set((s) => ({ checkpoints: [...s.checkpoints, ...checkpoints.filter((c) => !s.checkpoints.some((x) => x.id === c.id))] }))
+      }
+      get().toast(failed + ': ' + err.message)
+      return false
     })
   }
 
-  const dropTrash = (entryId: string) => {
-    set((s) => {
-      const next = s.trash.filter((x) => x.id !== entryId)
-      saveTrash(s.me?.id, next)
-      return { trash: next }
-    })
+  const removeFolder = (folderId: string, targetFolderId: string | null, withNotes: boolean) => {
+    const s = get()
+    const folder = s.note_folders.find((f) => f.id === folderId)
+    if (!folder) return
+    const target = targetFolderId ? s.note_folders.find((f) => f.id === targetFolderId) : undefined
+    const inside = s.notes.filter((n) => n.folder_id === folderId)
+    const at = new Date().toISOString()
+    const mark = { deleted_at: at, deleted_by: s.me?.id ?? null }
+    void runOperation(
+      'delete_folder',
+      { p_folder: folderId, p_target: target?.id ?? null, p_with_notes: withNotes, p_at: at },
+      [
+        ...inside.map((n): ChangeEvent => ({
+          table: 'notes', type: 'UPDATE', row: { id: n.id, ...(withNotes ? mark : { folder_id: target?.id ?? null }) },
+        })),
+        { table: 'note_folders', type: 'UPDATE', row: { id: folderId, ...mark, moved_note_ids: withNotes ? [] : inside.map((n) => n.id) } },
+      ],
+      'Не удалось удалить папку',
+    )
+    get().toast(
+      withNotes && inside.length > 0
+        ? `Папка «${folder.name}» и заметки (${inside.length}) удалены`
+        : target && inside.length > 0
+          ? `Заметки перенесены в «${target.name}», папка удалена`
+          : `Папка «${folder.name}» удалена`,
+      { actionLabel: 'Вернуть', onAction: () => get().restoreTrash('note_folders', folderId) },
+    )
   }
+
+  // Подписка появится, когда create вернёт хранилище
+  queueMicrotask(() => { useStore.subscribe(persistSoon) })
 
   return {
     ...empty,
@@ -550,7 +846,8 @@ export const useStore = create<State>((set, get) => {
     toasts: [],
     loadError: null,
     unsaved: {},
-    trash: [],
+    unsent: {},
+    trash: emptyTrash,
     completedTasks: {},
     completedCols: {},
     async init() {
@@ -568,6 +865,7 @@ export const useStore = create<State>((set, get) => {
       await start(me)
     },
     async signOut() {
+      persist()
       unsub?.(); unsub = null
       await api.signOut()
       resetSession()
@@ -583,30 +881,11 @@ export const useStore = create<State>((set, get) => {
     },
     add(table, row) {
       apply({ table, type: 'INSERT', row: row as never })
-      db.insert(table, row)
-        .then(() => {
-          if (table === 'tasks') {
-            const t = row as Task
-            if (t.assignee_id) notify(t.assignee_id, t.id, 'assigned')
-          } else if (table === 'comments') {
-            const c = row as Comment
-            const task = get().tasks.find((t) => t.id === c.task_id)
-            if (task) {
-              const recipients = new Set<string>()
-              if (task.assignee_id) recipients.add(task.assignee_id)
-              if (task.created_by) recipients.add(task.created_by)
-              const preview = commentPreview(c.body)
-              recipients.forEach((recipientId) => notify(recipientId, task.id, 'comment', preview))
-            }
-          }
-        })
-        .catch((err) => {
-          apply({ table, type: 'DELETE', row: row as never })
-          get().toast('Не удалось сохранить: ' + err.message)
-        })
+      inserts.push({ table, id: row.id, attempted: false, stored: null })
+      void flushInserts()
     },
     patch(table, id, patch) {
-      const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
+      const prev = findRow(get(), table, id) as unknown as Tables[typeof table] | undefined
       if (!prev) return
       const fullPatch =
         table === 'tasks' && !('updated_at' in patch)
@@ -637,6 +916,8 @@ export const useStore = create<State>((set, get) => {
           }, 1150)
         }
       }
+      // Запись ещё отправляется: правка уйдёт вместе с ней
+      if (isQueued(table, id)) return
       let rest: Partial<Tables[typeof table]> = fullPatch
       if (isTextTable(table) && TEXT_FIELD[table] in fullPatch) {
         const old = prev as unknown as Record<string, unknown>
@@ -660,399 +941,156 @@ export const useStore = create<State>((set, get) => {
           }
         })
         .catch((err) => {
-          const cur = (get()[table] as { id: string }[]).find((r) => r.id === id) as Record<string, unknown> | undefined
+          const cur = localRow(table, id)
           if (!cur) return
+          if (isOffline(err)) {
+            markDirty(table, id, Object.keys(rest).filter((f) => !SERVER_FIELDS.has(f)), err as Error)
+            return
+          }
           // Откатываем только то, что не записалось и с тех пор не менялось
           const revert: Record<string, unknown> = {}
           for (const [f, value] of Object.entries(rest)) {
-            if (same(cur[f], value)) revert[f] = (prev as Record<string, unknown>)[f]
+            if (same(cur[f], value)) revert[f] = (prev as unknown as Record<string, unknown>)[f] ?? null
           }
           apply({ table, type: 'UPDATE', row: { id, ...revert } })
           get().toast('Не удалось сохранить: ' + err.message)
         })
     },
     del(table, id) {
-      const prev = (get()[table] as { id: string }[]).find((r) => r.id === id)
-      const prevSubs = table === 'tasks' ? get().subtasks.filter((x) => x.task_id === id) : []
-      const prevComments = table === 'tasks' ? get().comments.filter((x) => x.task_id === id) : []
-      const prevNotifs = table === 'tasks' ? get().notifications.filter((n) => n.task_id === id) : []
-      const prevLinkedFromIds = table === 'tasks' ? get().tasks.filter((t) => t.id !== id && t.related_ids?.includes(id)).map((t) => t.id) : []
-      const prevCheckpoints = table === 'milestones' ? get().checkpoints.filter((c) => c.milestone_id === id) : []
-      const prevCpTaskIds = table === 'checkpoints' ? get().tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id) : []
-      const prevMilestoneTaskIds = table === 'milestones' ? get().tasks.filter((t) => t.milestone_id === id).map((t) => t.id) : []
-      const prevFolderNotes = table === 'note_folders' ? get().notes.filter((n) => n.folder_id === id) : []
-      const prevFolderNoteIds = prevFolderNotes.map((n) => n.id)
-
-      let trashEntry: TrashEntry | null = null
-      const nowIso = new Date().toISOString()
-      if (prev && table === 'tasks') {
-        const t = prev as Task
-        trashEntry = {
-          id: uid(),
-          kind: 'task',
-          title: t.title || 'Без названия',
-          deletedAt: nowIso,
-          task: t,
-          subtasks: prevSubs,
-          comments: prevComments,
-          linkedFromTaskIds: prevLinkedFromIds,
-        }
-      } else if (prev && table === 'notes') {
-        const n = prev as Note
-        trashEntry = {
-          id: uid(),
-          kind: 'note',
-          title: n.title || 'Без названия',
-          icon: n.icon || '📄',
-          deletedAt: nowIso,
-          note: n,
-        }
-      } else if (prev && table === 'note_folders') {
-        const f = prev as NoteFolder
-        trashEntry = {
-          id: uid(),
-          kind: 'folder',
-          title: f.name,
-          icon: f.icon || '📁',
-          deletedAt: nowIso,
-          folder: f,
-          reassignedNotes: prevFolderNotes.map((n) => ({ id: n.id, prevFolderId: n.folder_id, prevFolderName: n.folder })),
-          deletedNotes: [],
-        }
-      }
-
-      if (trashEntry) {
-        pushTrash(trashEntry)
-        const entryId = trashEntry.id
-        const label =
-          trashEntry.kind === 'task'
-            ? `Задача «${trashEntry.title}» удалена`
-            : trashEntry.kind === 'note'
-              ? `Заметка «${trashEntry.title}» удалена`
-              : `Папка «${trashEntry.title}» удалена`
-        get().toast(label, {
+      const s = get()
+      const prev = localRow(table, id)
+      if (!prev) return
+      if (table === 'note_folders') { removeFolder(id, null, false); return }
+      if (isSoftTable(table)) {
+        get().patch(table, id, { deleted_at: new Date().toISOString(), deleted_by: s.me?.id ?? null } as never)
+        const title = String(prev.title || 'Без названия')
+        get().toast(table === 'tasks' ? `Задача «${title}» удалена` : `Заметка «${title}» удалена`, {
           actionLabel: 'Вернуть',
-          onAction: () => { void get().restoreTrash(entryId) },
+          onAction: () => get().restoreTrash(table, id),
         })
+        return
       }
-
+      const linkedTasks = table === 'checkpoints' ? new Set(s.tasks.filter((t) => t.checkpoint_id === id).map((t) => t.id)) : null
       apply({ table, type: 'DELETE', row: { id } })
-      if (table === 'tasks') {
-        set((s) => ({
-          subtasks: s.subtasks.filter((x) => x.task_id !== id),
-          comments: s.comments.filter((x) => x.task_id !== id),
-          notifications: s.notifications.filter((n) => n.task_id !== id),
-          tasks: s.tasks.map((t) => (t.related_ids?.includes(id) ? { ...t, related_ids: t.related_ids.filter((x) => x !== id) } : t)),
-        }))
-      } else if (table === 'milestones') {
-        set((s) => ({
-          checkpoints: s.checkpoints.filter((c) => c.milestone_id !== id),
-          tasks: s.tasks.map((t) => (t.milestone_id === id ? { ...t, milestone_id: null, checkpoint_id: null } : t)),
-        }))
-      } else if (table === 'checkpoints' && prevCpTaskIds.length) {
-        set((s) => ({
-          tasks: s.tasks.map((t) => (t.checkpoint_id === id ? { ...t, checkpoint_id: null } : t)),
-        }))
-      } else if (table === 'note_folders' && prevFolderNoteIds.length) {
-        set((s) => ({
-          notes: s.notes.map((n) => (n.folder_id === id ? { ...n, folder_id: null } : n)),
-        }))
-      }
+      // Запись ещё отправляется: очередь сама уберёт её из базы, если она туда попала
+      if (isQueued(table, id)) { void flushInserts(); return }
       db.remove(table, id).catch((err) => {
-        if (trashEntry) dropTrash(trashEntry.id)
-        if (prev) apply({ table, type: 'INSERT', row: prev as never })
-        if (prevSubs.length || prevComments.length || prevNotifs.length) {
-          set((s) => ({
-            subtasks: [...s.subtasks, ...prevSubs],
-            comments: [...s.comments, ...prevComments],
-            notifications: [...s.notifications, ...prevNotifs],
-          }))
-        }
-        if (prevCheckpoints.length) {
-          set((s) => ({ checkpoints: [...s.checkpoints, ...prevCheckpoints] }))
-        }
-        if (prevMilestoneTaskIds.length) {
-          const ids = new Set(prevMilestoneTaskIds)
-          set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, milestone_id: id } : t)) }))
-        }
-        if (prevCpTaskIds.length) {
-          const ids = new Set(prevCpTaskIds)
-          set((s) => ({ tasks: s.tasks.map((t) => (ids.has(t.id) ? { ...t, checkpoint_id: id } : t)) }))
-        }
-        if (prevFolderNoteIds.length) {
-          const ids = new Set(prevFolderNoteIds)
-          set((s) => ({ notes: s.notes.map((n) => (ids.has(n.id) ? { ...n, folder_id: id } : n)) }))
+        apply({ table, type: 'INSERT', row: prev })
+        if (linkedTasks?.size) {
+          set((st) => ({ tasks: st.tasks.map((t) => (linkedTasks.has(t.id) ? { ...t, checkpoint_id: id } : t)) }))
         }
         get().toast('Не удалось удалить: ' + err.message)
       })
     },
-    deleteFolderMoveNotes(folderId, targetFolderId) {
-      const s = get()
-      const folder = s.note_folders.find((f) => f.id === folderId)
-      if (!folder) return
-      const destFolder = targetFolderId ? s.note_folders.find((f) => f.id === targetFolderId) : undefined
-      const destId = destFolder?.id ?? null
-      const destName = destFolder?.name ?? ''
-      const folderNotes = s.notes.filter((n) => n.folder_id === folderId)
-      const noteIdSet = new Set(folderNotes.map((n) => n.id))
-
-      const entry: TrashEntry = {
-        id: uid(),
-        kind: 'folder',
-        title: folder.name,
-        icon: folder.icon || '📁',
-        deletedAt: new Date().toISOString(),
-        folder,
-        reassignedNotes: folderNotes.map((n) => ({ id: n.id, prevFolderId: n.folder_id, prevFolderName: n.folder })),
-        deletedNotes: [],
-      }
-      pushTrash(entry)
-
-      set((st) => ({
-        notes: st.notes.map((n) => (noteIdSet.has(n.id) ? { ...n, folder_id: destId, folder: destName } : n)),
-        note_folders: st.note_folders.filter((f) => f.id !== folderId),
-      }))
-      get().toast(
-        destFolder ? `Заметки перенесены в «${destName}», папка удалена` : `Папка «${folder.name}» удалена`,
-        {
-          actionLabel: 'Вернуть',
-          onAction: () => { void get().restoreTrash(entry.id) },
-        },
-      )
-      Promise.all(folderNotes.map((n) => db.update('notes', n.id, { folder_id: destId, folder: destName })))
-        .then(() => db.remove('note_folders', folderId))
-        .catch((err) => {
-          dropTrash(entry.id)
-          set((st) => ({
-            note_folders: st.note_folders.some((f) => f.id === folder.id) ? st.note_folders : [...st.note_folders, folder],
-            notes: st.notes.map((n) => (noteIdSet.has(n.id) ? { ...n, folder_id: folder.id, folder: folder.name } : n)),
-          }))
-          get().toast('Не удалось удалить папку: ' + err.message)
-        })
-    },
-    deleteFolderWithNotes(folderId) {
-      const s = get()
-      const folder = s.note_folders.find((f) => f.id === folderId)
-      if (!folder) return
-      const folderNotes = s.notes.filter((n) => n.folder_id === folderId)
-
-      const entry: TrashEntry = {
-        id: uid(),
-        kind: 'folder',
-        title: folder.name,
-        icon: folder.icon || '📁',
-        deletedAt: new Date().toISOString(),
-        folder,
-        reassignedNotes: [],
-        deletedNotes: folderNotes,
-      }
-      pushTrash(entry)
-
-      const noteIdSet = new Set(folderNotes.map((n) => n.id))
-      set((st) => ({
-        notes: st.notes.filter((n) => !noteIdSet.has(n.id)),
-        note_folders: st.note_folders.filter((f) => f.id !== folderId),
-      }))
-
-      get().toast(
-        folderNotes.length > 0
-          ? `Папка «${folder.name}» и заметки (${folderNotes.length}) удалены`
-          : `Папка «${folder.name}» удалена`,
-        {
-          actionLabel: 'Вернуть',
-          onAction: () => { void get().restoreTrash(entry.id) },
-        },
-      )
-
-      Promise.all(folderNotes.map((n) => db.remove('notes', n.id)))
-        .then(() => db.remove('note_folders', folderId))
-        .catch((err) => {
-          dropTrash(entry.id)
-          set((st) => ({
-            note_folders: st.note_folders.some((f) => f.id === folder.id) ? st.note_folders : [...st.note_folders, folder],
-            notes: [
-              ...st.notes,
-              ...folderNotes.filter((n) => !st.notes.some((x) => x.id === n.id)),
-            ],
-          }))
-          get().toast('Не удалось удалить папку: ' + err.message)
-        })
-    },
+    deleteFolderMoveNotes(folderId, targetFolderId) { removeFolder(folderId, targetFolderId, false) },
+    deleteFolderWithNotes(folderId) { removeFolder(folderId, null, true) },
     deleteColumnMoveTasks(colId, targetColId) {
       const s = get()
       const col = s.columns.find((c) => c.id === colId)
       const destCol = s.columns.find((c) => c.id === targetColId)
       if (!col || !destCol || colId === targetColId) return
-      const affected = s.tasks.filter((t) => t.column_id === colId)
-      const affectedIds = new Set(affected.map((t) => t.id))
-      const nowIso = new Date().toISOString()
-
-      set((st) => ({
-        tasks: st.tasks.map((t) => (affectedIds.has(t.id) ? { ...t, column_id: targetColId, updated_at: nowIso } : t)),
-        columns: st.columns.filter((c) => c.id !== colId),
-      }))
-      get().toast(`Задачи перенесены в «${destCol.title}», колонка удалена`)
-
-      Promise.all(affected.map((t) => db.update('tasks', t.id, { column_id: targetColId, updated_at: nowIso })))
-        .then(() => db.remove('columns', colId))
-        .catch((err) => {
-          set((st) => ({
-            columns: st.columns.some((c) => c.id === col.id) ? st.columns : [...st.columns, col],
-            tasks: st.tasks.map((t) => (affectedIds.has(t.id) ? { ...t, column_id: colId } : t)),
-          }))
-          get().toast('Не удалось удалить колонку: ' + err.message)
-        })
+      const affected = [...s.tasks, ...s.trash.tasks].filter((t) => t.column_id === colId)
+      void runOperation(
+        'delete_column',
+        { p_column: colId, p_target: targetColId },
+        [
+          ...affected.map((t): ChangeEvent => ({ table: 'tasks', type: 'UPDATE', row: { id: t.id, column_id: targetColId } })),
+          { table: 'columns', type: 'DELETE', row: { id: colId } },
+        ],
+        'Не удалось удалить колонку',
+      )
+      get().toast(
+        affected.some((t) => !t.deleted_at)
+          ? `Задачи перенесены в «${destCol.title}», колонка удалена`
+          : `Колонка «${col.title}» удалена`,
+      )
     },
     deleteMilestoneMoveTasks(milestoneId, fallbackStageId) {
       const s = get()
-      const stage = s.milestones.find((m) => m.id === milestoneId)
-      const fallback = s.milestones.find((m) => m.id === fallbackStageId)
-      if (!stage || !fallback || milestoneId === fallbackStageId) return
-      const affected = s.tasks.filter((t) => t.milestone_id === milestoneId)
-      const prevTaskById = new Map(affected.map((t) => [t.id, t]))
-      const removedCps = s.checkpoints.filter((c) => c.milestone_id === milestoneId)
-      const nowIso = new Date().toISOString()
-
-      set((st) => ({
-        tasks: st.tasks.map((t) =>
-          prevTaskById.has(t.id) ? { ...t, milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso } : t,
-        ),
-        checkpoints: st.checkpoints.filter((c) => c.milestone_id !== milestoneId),
-        milestones: st.milestones.filter((m) => m.id !== milestoneId),
-      }))
-
-      Promise.all(
-        affected.map((t) =>
-          db.update('tasks', t.id, { milestone_id: fallbackStageId, checkpoint_id: null, updated_at: nowIso }),
-        ),
+      if (milestoneId === fallbackStageId || !s.milestones.some((m) => m.id === milestoneId) || !s.milestones.some((m) => m.id === fallbackStageId)) return
+      const affected = [...s.tasks, ...s.trash.tasks].filter((t) => t.milestone_id === milestoneId)
+      void runOperation(
+        'delete_milestone',
+        { p_milestone: milestoneId, p_target: fallbackStageId },
+        [
+          ...affected.map((t): ChangeEvent => ({
+            table: 'tasks', type: 'UPDATE', row: { id: t.id, milestone_id: fallbackStageId, checkpoint_id: null },
+          })),
+          { table: 'milestones', type: 'DELETE', row: { id: milestoneId } },
+        ],
+        'Не удалось удалить этап',
       )
-        .then(() => db.remove('milestones', milestoneId))
-        .catch((err) => {
-          set((st) => ({
-            milestones: st.milestones.some((m) => m.id === stage.id) ? st.milestones : [...st.milestones, stage],
-            checkpoints: [
-              ...st.checkpoints,
-              ...removedCps.filter((c) => !st.checkpoints.some((x) => x.id === c.id)),
-            ],
-            tasks: st.tasks.map((t) => {
-              const prevT = prevTaskById.get(t.id)
-              return prevT ? { ...t, milestone_id: prevT.milestone_id, checkpoint_id: prevT.checkpoint_id } : t
-            }),
-          }))
-          get().toast('Не удалось удалить этап: ' + err.message)
-        })
     },
-    async restoreTrash(entryId) {
-      const entry = get().trash.find((x) => x.id === entryId)
-      if (!entry) return
-      dropTrash(entryId)
-
-      try {
-        if (entry.kind === 'task') {
-          const s = get()
-          const sortedCols = [...s.columns].sort(byPos)
-          const colId = s.columns.some((c) => c.id === entry.task.column_id)
-            ? entry.task.column_id
-            : sortedCols[0]?.id
-          if (!colId) throw new Error('Нет доступных колонок для восстановления задачи')
-          const sortedStages = [...s.milestones].sort(byPos)
-          const milestoneId =
-            entry.task.milestone_id && s.milestones.some((m) => m.id === entry.task.milestone_id)
-              ? entry.task.milestone_id
-              : (sortedStages.find((m) => m.status === 'active')?.id ?? sortedStages[0]?.id ?? null)
-          const checkpointId =
-            entry.task.checkpoint_id && s.checkpoints.some((c) => c.id === entry.task.checkpoint_id && c.milestone_id === milestoneId)
-              ? entry.task.checkpoint_id
-              : null
-          const profileIds = new Set(s.profiles.map((p) => p.id))
-          const existingTaskIds = new Set(s.tasks.map((t) => t.id))
-
-          const safeTask: Task = {
-            ...entry.task,
-            column_id: colId,
-            milestone_id: milestoneId,
-            checkpoint_id: checkpointId,
-            assignee_id: entry.task.assignee_id && profileIds.has(entry.task.assignee_id) ? entry.task.assignee_id : null,
-            created_by: entry.task.created_by && profileIds.has(entry.task.created_by) ? entry.task.created_by : (s.me?.id ?? null),
-            related_ids: (entry.task.related_ids ?? []).filter((rid) => existingTaskIds.has(rid)),
-          }
-
-          await insertOnce('tasks', safeTask)
-
-          if (entry.subtasks.length > 0) {
-            await Promise.all(entry.subtasks.map((sub) => insertOnce('subtasks', sub)))
-          }
-          if (entry.comments.length > 0) {
-            const safeComments = entry.comments.map((c) => ({
-              ...c,
-              author_id: c.author_id && profileIds.has(c.author_id) ? c.author_id : null,
-            }))
-            await Promise.all(safeComments.map((c) => insertOnce('comments', c)))
-          }
-          for (const otherId of entry.linkedFromTaskIds) {
-            const other = get().tasks.find((t) => t.id === otherId)
-            if (other && !other.related_ids.includes(safeTask.id)) {
-              get().patch('tasks', other.id, { related_ids: [...other.related_ids, safeTask.id] })
-            }
-          }
-          get().toast(`Задача «${safeTask.title}» восстановлена`)
-          return
-        }
-
-        if (entry.kind === 'note') {
-          const s = get()
-          const folder = entry.note.folder_id ? s.note_folders.find((f) => f.id === entry.note.folder_id) : undefined
-          const profileIds = new Set(s.profiles.map((p) => p.id))
-          const safeNote: Note = {
-            ...entry.note,
-            folder_id: folder ? folder.id : null,
-            folder: folder ? folder.name : '',
-            updated_by: entry.note.updated_by && profileIds.has(entry.note.updated_by) ? entry.note.updated_by : (s.me?.id ?? null),
-          }
-          await insertOnce('notes', safeNote)
-          get().toast(`Заметка «${safeNote.title}» восстановлена`)
-          return
-        }
-
-        if (entry.kind === 'folder') {
-          const s = get()
-          const profileIds = new Set(s.profiles.map((p) => p.id))
-          if (!s.note_folders.some((f) => f.id === entry.folder.id)) {
-            await insertOnce('note_folders', entry.folder)
-          }
-          if (entry.deletedNotes.length > 0) {
-            const safeNotes = entry.deletedNotes.map((n) => ({
-              ...n,
-              folder_id: entry.folder.id,
-              folder: entry.folder.name,
-              updated_by: n.updated_by && profileIds.has(n.updated_by) ? n.updated_by : (s.me?.id ?? null),
-            }))
-            await Promise.all(safeNotes.map((n) => insertOnce('notes', n)))
-          }
-          if (entry.reassignedNotes.length > 0) {
-            const liveNotes = get().notes
-            entry.reassignedNotes.forEach((rn) => {
-              if (liveNotes.some((n) => n.id === rn.id)) {
-                get().patch('notes', rn.id, { folder_id: entry.folder.id, folder: entry.folder.name })
-              }
-            })
-          }
-          get().toast(`Папка «${entry.folder.name}» восстановлена`)
-        }
-      } catch (err) {
-        pushTrash(entry)
-        get().toast('Не удалось восстановить: ' + (err as Error).message)
+    restoreTrash(table, id) {
+      const s = get()
+      const row = (s.trash[table] as unknown as Row[]).find((r) => r.id === id)
+      if (!row) return
+      const back = { deleted_at: null, deleted_by: null }
+      if (table === 'note_folders') {
+        const folder = row as unknown as NoteFolder
+        void runOperation(
+          'restore_folder',
+          { p_folder: id },
+          [
+            { table, type: 'UPDATE', row: { id, ...back, moved_note_ids: [] } },
+            ...s.trash.notes
+              .filter((n) => n.folder_id === id && n.deleted_at === folder.deleted_at)
+              .map((n): ChangeEvent => ({ table: 'notes', type: 'UPDATE', row: { id: n.id, ...back } })),
+            ...s.notes
+              .filter((n) => folder.moved_note_ids?.includes(n.id))
+              .map((n): ChangeEvent => ({ table: 'notes', type: 'UPDATE', row: { id: n.id, folder_id: id } })),
+          ],
+          'Не удалось восстановить',
+        ).then((ok) => { if (ok) get().toast(`Папка «${folder.name}» восстановлена`) })
+        return
       }
+      const lostFolder = table === 'notes' && !s.note_folders.some((f) => f.id === row.folder_id)
+      get().patch(table, id, { ...back, ...(lostFolder ? { folder_id: null } : {}) } as never)
+      get().toast(table === 'tasks' ? `Задача «${row.title}» восстановлена` : `Заметка «${row.title}» восстановлена`)
     },
-    removeTrash(entryId) {
-      dropTrash(entryId)
+    removeTrash(table, id) {
+      const s = get()
+      const row = (s.trash[table] as unknown as Row[]).find((r) => r.id === id)
+      if (!row) return
+      if (table === 'note_folders') {
+        void runOperation(
+          'purge_folder',
+          { p_folder: id },
+          [
+            ...s.trash.notes
+              .filter((n) => n.folder_id === id && n.deleted_at === row.deleted_at)
+              .map((n): ChangeEvent => ({ table: 'notes', type: 'DELETE', row: { id: n.id } })),
+            { table, type: 'DELETE', row: { id } },
+          ],
+          'Не удалось удалить',
+        )
+        return
+      }
+      apply({ table, type: 'DELETE', row: { id } })
+      if (isQueued(table, id)) { void flushInserts(); return }
+      db.remove(table, id).catch((err) => {
+        apply({ table, type: 'INSERT', row })
+        get().toast('Не удалось удалить: ' + err.message)
+        // Подзадачи и комментарии вернутся вместе с задачей
+        void resync(session)
+      })
     },
     clearTrash() {
-      set({ trash: [] })
-      saveTrash(get().me?.id, [])
+      const { trash } = get()
+      void runOperation(
+        'purge_trash',
+        {},
+        SOFT_TABLES.flatMap((table) => (trash[table] as unknown as Row[]).map((r): ChangeEvent => ({ table, type: 'DELETE', row: { id: r.id } }))),
+        'Не удалось очистить корзину',
+      ).then((ok) => { if (!ok) void resync(session) })
     },
   }
 })
+
+/** Подписка только на нужные поля: компонент не перерисовывается из-за остальных. */
+export function usePick<K extends keyof State>(...keys: K[]): Pick<State, K> {
+  return useStore(useShallow((s) => Object.fromEntries(keys.map((k) => [k, s[k]])) as Pick<State, K>))
+}
 
 export const byPos = <T extends { position: number; id?: string }>(a: T, b: T) =>
   a.position - b.position || (a.id ?? '').localeCompare(b.id ?? '')

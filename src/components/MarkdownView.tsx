@@ -1,8 +1,9 @@
 import { createContext, isValidElement, useContext, useMemo, useState, type MouseEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { mentionRe } from '../lib/mentions'
 import ReactMarkdown from 'react-markdown'
 import { Check, ChevronRight, LayoutGrid, Loader2, Plus } from 'lucide-react'
-import { useStore } from '../store'
+import { usePick } from '../store'
 import { prio, useOpenTask } from './ui'
 import { createTask } from '../lib/tasks'
 import { requestOpenNote } from '../lib/notesNav'
@@ -61,7 +62,7 @@ export function toggleMarkdownCheckbox(md: string, lineIndex: number): string {
   return lines.join('\n')
 }
 
-function replaceWikiOutsideCode(line: string): string {
+function replaceWikiOutsideCode(line: string, mentions: RegExp | null): string {
   const parts = line.split(/(`+[^`]*`+)/g)
   return parts
     .map((part, i) => {
@@ -78,12 +79,12 @@ function replaceWikiOutsideCode(line: string): string {
         }
         const safeLabel = trimmed.replace(/[\\[\]]/g, '\\$&')
         return `[${safeLabel}](#taskref:${encodeURIComponent(trimmed)})`
-      })
+      }).split(/(!?\[[^\]\n]*\]\([^\s)]*\))/g).map((x, j) => (j % 2 === 1 || !mentions ? x : x.replace(mentions, '[$&](#mention)'))).join('')
     })
     .join('')
 }
 
-function preprocessMarkdown(md: string, lineOffset = 0): string {
+function preprocessMarkdown(md: string, lineOffset: number, mentions: RegExp | null): string {
   const lines = md.split('\n')
   let fence: string | null = null
   return lines
@@ -99,7 +100,7 @@ function preprocessMarkdown(md: string, lineOffset = 0): string {
       }
       const toc = out.match(/^([\s>]*)\[\[toc\]\]\s*$/i)
       if (toc) return `${toc[1]}[toc](#toc)`
-      return replaceWikiOutsideCode(markTextColors(out))
+      return replaceWikiOutsideCode(markTextColors(out), mentions)
     })
     .join('\n')
 }
@@ -228,7 +229,7 @@ function extractCalloutFromBlockquote(children: ReactNode): { variant: CalloutVa
 }
 
 function NoteRefChip({ raw }: { raw: string }) {
-  const { notes, note_folders, add, me } = useStore()
+  const { notes, note_folders, add, me } = usePick('notes', 'note_folders', 'add', 'me')
   const { close } = useOpenTask()
   const navigate = useNavigate()
 
@@ -280,7 +281,6 @@ function NoteRefChip({ raw }: { raw: string }) {
           title: label,
           content: '',
           icon: '📄',
-          folder: '',
           folder_id: null,
           pinned: false,
           position: maxPos + 1,
@@ -302,7 +302,7 @@ function NoteRefChip({ raw }: { raw: string }) {
 }
 
 function TaskRefChip({ raw }: { raw: string }) {
-  const { tasks, columns, milestones } = useStore()
+  const { tasks, columns, milestones } = usePick('tasks', 'columns', 'milestones')
   const { open } = useOpenTask()
 
   const pipeIdx = raw.indexOf('|')
@@ -431,12 +431,14 @@ function MarkdownSegment({
   text,
   startLine,
   onToggleCheckbox,
+  mentions,
 }: {
   text: string
   startLine: number
   onToggleCheckbox?: (lineIndex: number) => void
+  mentions: RegExp | null
 }) {
-  const processed = preprocessMarkdown(text, startLine)
+  const processed = preprocessMarkdown(text, startLine, mentions)
   return (
     <ReactMarkdown
       urlTransform={safeUrlTransform}
@@ -507,6 +509,7 @@ function MarkdownSegment({
               />
             )
           }
+          if (href === '#mention') return <span className="mention">{aChildren}</span>
           if (href && href.startsWith('#noteref:')) {
             const raw = decodeURIComponent(href.slice('#noteref:'.length))
             return <NoteRefChip raw={raw} />
@@ -527,10 +530,14 @@ function MarkdownSegment({
 export function MarkdownView({
   children,
   onToggleCheckbox,
+  mentions,
 }: {
   children: string
   onToggleCheckbox?: (lineIndex: number) => void
+  /** Имена участников, которые подсвечиваются как @упоминания */
+  mentions?: string[]
 }) {
+  const mentionPattern = mentions ? mentionRe(mentions) : null
   const segments = splitMarkdownSegments(children)
   const root = useContext(RootMarkdown)
   return (
@@ -580,6 +587,7 @@ export function MarkdownView({
             text={seg.text}
             startLine={seg.startLine}
             onToggleCheckbox={onToggleCheckbox}
+            mentions={mentionPattern}
           />
         )
       })}

@@ -1,37 +1,30 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  DndContext, DragOverlay, closestCenter, closestCorners, pointerWithin,
-  useDroppable, type CollisionDetection, type DragEndEvent, type DragOverEvent, type DragStartEvent,
+  DndContext, DragOverlay, closestCenter, closestCorners, pointerWithin, useDroppable, type CollisionDetection,
+  type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
-import { SortableContext, horizontalListSortingStrategy, verticalListSortingStrategy, arrayMove, useSortable } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
+import { SortableContext, horizontalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
 import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
 import { stripNoteSyntax } from '../../lib/textColors'
 import {
-  ArrowLeft, ArrowRight, Check, CheckCircle2, ChevronLeft, ChevronRight, Diamond,
-  Eye, EyeOff, GripVertical, Image, MoreHorizontal, Pencil, Plus, Search, Tag, Trash2, X,
+  Check, ChevronLeft, ChevronRight, Diamond, Eye, EyeOff, Image, Plus, Search, Tag, X,
 } from 'lucide-react'
-import { useStore, byPos } from '../../store'
-import { posBetween, uid } from '../../lib/positions'
+import { usePick, useStore, byPos } from '../../store'
+import { posBetween } from '../../lib/positions'
 import {
-  SELECT_STAGE_EVENT,
-  createTask,
-  effectiveTaskStageId,
-  getStoredActiveStageId,
-  resolveFallbackStageId,
+  SELECT_STAGE_EVENT, effectiveTaskStageId, getStoredActiveStageId, resolveFallbackStageId,
   setStoredActiveStageId,
 } from '../../lib/tasks'
-import { GAMEDEV_TEMPLATES, findMatchingLabelId, type TemplateId } from '../../lib/templates'
-import { Avatar, Modal, PRIORITIES, useEsc, useOpenTask } from '../../components/ui'
+import { Avatar, PRIORITIES, useOpenTask } from '../../components/ui'
 import LabelsModal from './LabelsModal'
 import MilestoneModal from './MilestoneModal'
 import ProjectRoute from './ProjectRoute'
 import TaskCard from './TaskCard'
 import type { Column as Col, Milestone, Priority, Task } from '../../data/types'
+import { AddColumnSlot, Column, ColumnMenu, DeleteColumnModal } from './BoardColumn'
 
-const COL_DOTS = ['#8e8e93', '#0a84ff', '#ff9f0a', '#af52de', '#30d158']
 const COVERS_STORAGE_KEY = 'yurchnote-board-covers'
 
 function extractDropStageId(id: string): string | null {
@@ -86,409 +79,22 @@ function StageSwitcherTab({
   )
 }
 
-function ColumnMenu({
-  col,
-  x,
-  y,
-  canMoveLeft,
-  canMoveRight,
-  onClose,
-  onAddTask,
-  onRename,
-  onToggleDone,
-  onMove,
-  onDelete,
-}: {
-  col: Col
-  x: number
-  y: number
-  canMoveLeft: boolean
-  canMoveRight: boolean
-  onClose: () => void
-  onAddTask: () => void
-  onRename: () => void
-  onToggleDone: () => void
-  onMove: (dir: -1 | 1) => void
-  onDelete: () => void
-}) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState({ left: x, top: y })
-
-  useEsc(onClose)
-
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const pad = 12
-    const left = Math.max(pad, Math.min(x, window.innerWidth - el.offsetWidth - pad))
-    const top = Math.max(pad, Math.min(y, window.innerHeight - el.offsetHeight - pad))
-    setPos({ left, top })
-  }, [x, y])
-
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
-    }
-    const onScroll = () => onClose()
-    const onResize = () => onClose()
-    window.addEventListener('mousedown', onDown, true)
-    window.addEventListener('scroll', onScroll, true)
-    window.addEventListener('resize', onResize)
-    return () => {
-      window.removeEventListener('mousedown', onDown, true)
-      window.removeEventListener('scroll', onScroll, true)
-      window.removeEventListener('resize', onResize)
-    }
-  }, [onClose])
-
-  return (
-    <div
-      ref={ref}
-      className="ctx-menu glass"
-      role="menu"
-      style={{ left: pos.left, top: pos.top }}
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <button type="button" className="ctx-item" role="menuitem" onClick={() => { onAddTask(); onClose() }}>
-        <Plus size={14} /><span>Добавить задачу</span>
-      </button>
-      <button type="button" className="ctx-item" role="menuitem" onClick={() => { onRename(); onClose() }}>
-        <Pencil size={14} /><span>Переименовать</span>
-      </button>
-      <button type="button" className="ctx-item done-act" role="menuitem" onClick={() => { onToggleDone(); onClose() }}>
-        <CheckCircle2 size={14} />
-        <span style={{ flex: 1 }}>Завершающая</span>
-        {col.is_done && <Check size={13} />}
-      </button>
-      <div className="ctx-sep" />
-      <button type="button" className="ctx-item" role="menuitem" disabled={!canMoveLeft} onClick={() => { onMove(-1); onClose() }}>
-        <ArrowLeft size={14} /><span>Сдвинуть влево</span>
-      </button>
-      <button type="button" className="ctx-item" role="menuitem" disabled={!canMoveRight} onClick={() => { onMove(1); onClose() }}>
-        <ArrowRight size={14} /><span>Сдвинуть вправо</span>
-      </button>
-      <div className="ctx-sep" />
-      <button type="button" className="ctx-item danger" role="menuitem" onClick={() => { onDelete(); onClose() }}>
-        <Trash2 size={14} /><span>Удалить колонку</span>
-      </button>
-    </div>
-  )
-}
-
-function DeleteColumnModal({
-  col,
-  taskCount,
-  otherCols,
-  onClose,
-}: {
-  col: Col
-  taskCount: number
-  otherCols: Col[]
-  onClose: () => void
-}) {
-  const deleteColumnMoveTasks = useStore((s) => s.deleteColumnMoveTasks)
-  const [targetId, setTargetId] = useState(otherCols[0]?.id ?? '')
-
-  const confirm = () => {
-    if (!targetId) return
-    deleteColumnMoveTasks(col.id, targetId)
-    onClose()
-  }
-
-  return (
-    <Modal title={`Удалить колонку «${col.title}»`} onClose={onClose}>
-      <p className="muted">
-        В этой колонке сейчас {taskCount} {taskCount === 1 ? 'задача' : taskCount < 5 ? 'задачи' : 'задач'} (по всем этапам). Выберите колонку, куда перенести их перед удалением:
-      </p>
-      <div className="field">
-        <label>Перенести задачи в</label>
-        <select className="select" value={targetId} onChange={(e) => setTargetId(e.target.value)}>
-          {otherCols.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
-        </select>
-      </div>
-      <div className="row-actions">
-        <button type="button" className="btn" onClick={onClose}>Отмена</button>
-        <button type="button" className="btn primary" style={{ background: 'var(--danger)', borderColor: 'var(--danger)' }} onClick={confirm} disabled={!targetId}>
-          Перенести и удалить
-        </button>
-      </div>
-    </Modal>
-  )
-}
-
-function AddColumnSlot({ nextPos }: { nextPos: number }) {
-  const add = useStore((s) => s.add)
-  const [open, setOpen] = useState(false)
-  const [title, setTitle] = useState('')
-  const [isDone, setIsDone] = useState(false)
-
-  const submit = () => {
-    const clean = title.trim()
-    if (!clean) return
-    add('columns', { id: uid(), title: clean, position: nextPos, is_done: isDone })
-    setTitle('')
-    setIsDone(false)
-    setOpen(false)
-  }
-
-  if (!open) {
-    return (
-      <button type="button" className="add-col-btn" onClick={() => setOpen(true)} title="Добавить новую колонку на доску">
-        <Plus size={15} />
-        <span>Колонка</span>
-      </button>
-    )
-  }
-
-  return (
-    <div className="add-col-card glass">
-      <input
-        className="input"
-        autoFocus
-        placeholder="Название колонки…"
-        value={title}
-        onChange={(e) => setTitle(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') submit()
-          if (e.key === 'Escape') { setOpen(false); setTitle(''); setIsDone(false) }
-        }}
-      />
-      <label className="add-col-done-lbl">
-        <input type="checkbox" checked={isDone} onChange={(e) => setIsDone(e.target.checked)} />
-        <span>Завершающая (Готово)</span>
-      </label>
-      <div className="row-actions">
-        <button type="button" className="btn sm" onClick={() => { setOpen(false); setTitle(''); setIsDone(false) }}>Отмена</button>
-        <button type="button" className="btn primary sm" onClick={submit} disabled={!title.trim()}>Создать</button>
-      </div>
-    </div>
-  )
-}
-
-function Column({
-  col,
-  colIndex,
-  tasks,
-  hiddenDoneCount,
-  hideDone,
-  showCovers,
-  renaming,
-  addTrigger,
-  onStartRename,
-  onStopRename,
-  onOpenMenu,
-  onShowDone,
-  onOpen,
-  defaults,
-  stageKey,
-  isOverCol,
-}: {
-  col: Col
-  colIndex: number
-  tasks: Task[]
-  hiddenDoneCount: number
-  hideDone: boolean
-  showCovers: boolean
-  renaming: boolean
-  addTrigger: number
-  onStartRename: () => void
-  onStopRename: () => void
-  onOpenMenu: (x: number, y: number) => void
-  onShowDone: () => void
-  onOpen: (id: string) => void
-  defaults: Partial<Task>
-  stageKey: string
-  isOverCol?: boolean
-}) {
-  const { attributes, listeners, setNodeRef: setSortRef, transform, transition, isDragging } = useSortable({ id: 'sort-col:' + col.id })
-  const { setNodeRef: setDropRef, isOver } = useDroppable({ id: 'col:' + col.id })
-  const donePulse = useStore((s) => col.is_done && !!s.completedCols[col.id])
-  const labels = useStore((s) => s.labels)
-  const patch = useStore((s) => s.patch)
-  const [adding, setAdding] = useState(false)
-  const [title, setTitle] = useState('')
-  const [renameVal, setRenameVal] = useState(col.title)
-  const [tplId, setTplId] = useState<TemplateId | null>(null)
-  const cancelRef = useRef(false)
-  const dotColor = col.is_done ? '#30d158' : COL_DOTS[colIndex % COL_DOTS.length]
-
-  useEffect(() => {
-    if (addTrigger > 0) setAdding(true)
-  }, [addTrigger])
-
-  useEffect(() => {
-    if (renaming) setRenameVal(col.title)
-  }, [renaming, col.title])
-
-  const commitRename = () => {
-    const clean = renameVal.trim()
-    if (clean && clean !== col.title) patch('columns', col.id, { title: clean })
-    onStopRename()
-  }
-
-  const submit = () => {
-    if (title.trim()) {
-      const tpl = tplId ? GAMEDEV_TEMPLATES.find((x) => x.id === tplId) : undefined
-      const extra: Partial<Task> = { ...defaults }
-      if (tpl) {
-        extra.description = tpl.taskBody
-        if (tpl.suggestedPriority && !extra.priority) extra.priority = tpl.suggestedPriority
-        const matchedLabel = findMatchingLabelId(tpl, labels)
-        if (matchedLabel) extra.label_ids = [matchedLabel]
-      }
-      createTask(title, col.id, extra)
-    }
-    setTitle('')
-    setTplId(null)
-  }
-
-  return (
-    <div
-      ref={setSortRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={
-        'col' +
-        (col.is_done ? ' col-done' : '') +
-        (donePulse ? ' done-pulse' : '') +
-        (isOver || isOverCol ? ' over' : '') +
-        (isDragging ? ' col-dragging' : '')
-      }
-    >
-      <div
-        className="col-head"
-        onContextMenu={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          onOpenMenu(e.clientX, e.clientY)
-        }}
-      >
-        <button
-          type="button"
-          className="col-grip"
-          title="Перетащить колонку"
-          aria-label={`Перетащить колонку ${col.title}`}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical size={12} />
-        </button>
-        <span className="dot" style={{ background: dotColor }} />
-        {renaming ? (
-          <input
-            className="input col-rename-input"
-            autoFocus
-            value={renameVal}
-            onChange={(e) => setRenameVal(e.target.value)}
-            onBlur={commitRename}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') commitRename()
-              if (e.key === 'Escape') { setRenameVal(col.title); onStopRename() }
-            }}
-          />
-        ) : (
-          <span className="col-title" onDoubleClick={onStartRename} title="Двойной клик — переименовать">
-            {col.title}
-          </span>
-        )}
-        <span className="col-count">{hideDone && col.is_done ? hiddenDoneCount : tasks.length}</span>
-        <button
-          type="button"
-          className="icon-btn sm col-plus"
-          onClick={() => setAdding(true)}
-          title={`Добавить задачу в «${col.title}»`}
-          aria-label={`Добавить задачу в ${col.title}`}
-        >
-          <Plus size={15} />
-        </button>
-        <button
-          type="button"
-          className="icon-btn sm col-menu-btn"
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect()
-            onOpenMenu(r.right, r.bottom + 4)
-          }}
-          title="Настройки колонки"
-          aria-label={`Меню колонки ${col.title}`}
-        >
-          <MoreHorizontal size={14} />
-        </button>
-      </div>
-      <div className="col-body" ref={setDropRef}>
-        {hideDone && col.is_done ? (
-          <div className="col-hidden-done">
-            <span>{hiddenDoneCount > 0 ? `Скрыто готовых: ${hiddenDoneCount}` : 'Завершённых задач нет'}</span>
-            {hiddenDoneCount > 0 && (
-              <button type="button" className="btn sm" onClick={onShowDone}>Показать</button>
-            )}
-          </div>
-        ) : (
-          <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
-            <div key={stageKey} className="col-stage-cards">
-              {tasks.map((t) => (
-                <TaskCard
-                  key={t.id}
-                  task={t}
-                  onOpen={onOpen}
-                  showCovers={showCovers}
-                />
-              ))}
-            </div>
-          </SortableContext>
-        )}
-      </div>
-      {adding ? (
-        <div className="add-task-box">
-          <input
-            className="input add-input"
-            autoFocus
-            placeholder="Название задачи, Enter"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') submit()
-              if (e.key === 'Escape') { cancelRef.current = true; setTitle(''); setTplId(null); setAdding(false) }
-            }}
-            onBlur={() => {
-              if (cancelRef.current) { cancelRef.current = false; return }
-              submit()
-              setAdding(false)
-            }}
-          />
-          <div className="col-tpl-row" title="Необязательный шаблон описания">
-            {GAMEDEV_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                className={'col-tpl-chip' + (tplId === tpl.id ? ' on' : '')}
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  setTplId((cur) => (cur === tpl.id ? null : tpl.id))
-                }}
-              >
-                <span>{tpl.icon}</span>
-                <span>{tpl.shortLabel}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <button type="button" className="add-task" onClick={() => setAdding(true)}>
-          <Plus size={15} />Добавить задачу
-        </button>
-      )}
-    </div>
-  )
-}
-
 export default function BoardPage() {
-  const { columns, tasks, profiles, labels, milestones, checkpoints, patch, del, toast } = useStore()
+  const { columns, tasks, profiles, labels, milestones, checkpoints, patch, deleteColumnMoveTasks, toast } = usePick('columns', 'tasks', 'profiles', 'labels', 'milestones', 'checkpoints', 'patch', 'deleteColumnMoveTasks', 'toast')
+  const me = useStore((s) => s.me)
   const { open } = useOpenTask()
+  // useOpenTask отдаёт новую функцию на каждый рендер, а карточкам нужна постоянная
+  const openRef = useRef(open)
+  openRef.current = open
+  const openTask = useCallback((id: string) => openRef.current(id), [])
 
   const [q, setQ] = useState('')
   const [stageId, setStageId] = useState<string | null>(() => getStoredActiveStageId())
   const [stageDir, setStageDir] = useState<1 | -1>(1)
   const [selectedCpId, setSelectedCpId] = useState<string | null>(null)
   const [assignee, setAssignee] = useState('')
+  /** Мои задачи со всех этапов сразу */
+  const [mine, setMine] = useState(false)
   const [priority, setPriority] = useState<'' | Priority>('')
   const [labelFilter, setLabelFilter] = useState('')
   const [labelsModalOpen, setLabelsModalOpen] = useState(false)
@@ -572,14 +178,15 @@ export default function BoardPage() {
     }
     const count = tasks.filter((t) => t.column_id === col.id).length
     if (count === 0) {
-      del('columns', col.id)
-      toast(`Колонка «${col.title}» удалена`)
+      // Задачи этой колонки могут лежать в корзине: их тоже нужно куда-то перенести
+      deleteColumnMoveTasks(col.id, cols.find((c) => c.id !== col.id)!.id)
       return
     }
     setDeletingCol(col)
   }
 
   const selectStage = useCallback((nextId: string) => {
+    setMine(false)
     if (nextId === activeStageId) {
       setSelectedCpId(null)
       return
@@ -669,15 +276,19 @@ export default function BoardPage() {
   const filtered = useMemo(() => {
     const query = q.trim().toLowerCase()
     return tasks.filter((t) => {
-      if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
-      if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
+      if (mine) {
+        if (t.assignee_id !== me?.id) return false
+      } else {
+        if (activeStageId && effectiveTaskStageId(t, stages) !== activeStageId) return false
+        if (selectedCpId && t.checkpoint_id !== selectedCpId) return false
+      }
       if (query && !(t.title + ' ' + unescapeMarkdown(stripNoteSyntax(t.description))).toLowerCase().includes(query)) return false
-      if (assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
+      if (!mine && assignee && (assignee === 'none' ? !!t.assignee_id : t.assignee_id !== assignee)) return false
       if (priority && t.priority !== priority) return false
       if (labelFilter && !t.label_ids.includes(labelFilter)) return false
       return true
     })
-  }, [tasks, stages, activeStageId, selectedCpId, q, assignee, priority, labelFilter])
+  }, [tasks, stages, activeStageId, selectedCpId, q, mine, me?.id, assignee, priority, labelFilter])
 
   const byCol = (id: string) => filtered.filter((t) => t.column_id === id).sort(byPos)
   const allInCol = (id: string) => tasks.filter((t) => t.column_id === id).sort(byPos)
@@ -685,10 +296,10 @@ export default function BoardPage() {
   const newTaskDefaults = useMemo<Partial<Task>>(() => ({
     milestone_id: activeStageId,
     ...(selectedCpId ? { checkpoint_id: selectedCpId } : {}),
-    ...(assignee && assignee !== 'none' ? { assignee_id: assignee } : {}),
+    ...(mine && me ? { assignee_id: me.id } : assignee && assignee !== 'none' ? { assignee_id: assignee } : {}),
     ...(priority ? { priority } : {}),
     ...(labelFilter ? { label_ids: [labelFilter] } : {}),
-  }), [activeStageId, selectedCpId, assignee, priority, labelFilter])
+  }), [activeStageId, selectedCpId, mine, me, assignee, priority, labelFilter])
 
   const commitTaskOrder = (
     taskId: string,
@@ -819,7 +430,7 @@ export default function BoardPage() {
         orderedIds = [...without.slice(0, index), a.id, ...without.slice(index)]
       }
     }
-    const extraPatch = !a.milestone_id && activeStageId ? { milestone_id: activeStageId } : undefined
+    const extraPatch = !mine && !a.milestone_id && activeStageId ? { milestone_id: activeStageId } : undefined
     commitTaskOrder(a.id, targetCol, orderedIds, index, full, extraPatch)
     if (hideDone) {
       const prevCol = columns.find((c) => c.id === a.column_id)
@@ -841,12 +452,13 @@ export default function BoardPage() {
     >
       <div className="workspace">
         <ProjectRoute
-          activeStageId={activeStageId}
+          activeStageId={mine ? null : activeStageId}
           selectedCpId={selectedCpId}
           isDraggingTask={isDraggingTask}
           onSelectStage={selectStage}
           onSelectCp={(nextStageId, cpId) => {
             if (nextStageId !== activeStageId) selectStage(nextStageId)
+            setMine(false)
             setSelectedCpId(cpId)
           }}
           onAddStage={() => setEditingStage('new')}
@@ -874,7 +486,7 @@ export default function BoardPage() {
                   <StageSwitcherTab
                     key={m.id}
                     stage={m}
-                    active={m.id === activeStageId}
+                    active={!mine && m.id === activeStageId}
                     totalTasks={taskCountByStage.get(m.id) ?? 0}
                     isDraggingTask={isDraggingTask}
                     onSelect={() => selectStage(m.id)}
@@ -926,27 +538,36 @@ export default function BoardPage() {
             <input
               data-search
               className="input"
-              placeholder={activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
+              placeholder={mine ? 'Поиск в моих задачах ( / )' : activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
 
           <div className="avatar-filter" role="group" aria-label="Фильтр по исполнителю">
-            <button type="button" className={'filter-chip' + (!assignee ? ' on' : '')} onClick={() => setAssignee('')}>Все</button>
+            <button
+              type="button"
+              className={'filter-chip' + (mine ? ' on' : '')}
+              aria-pressed={mine}
+              onClick={() => { setMine((v) => !v); setAssignee('') }}
+              title="Мои задачи со всех этапов"
+            >
+              Мои задачи
+            </button>
+            <button type="button" className={'filter-chip' + (!mine && !assignee ? ' on' : '')} onClick={() => { setMine(false); setAssignee('') }}>Все</button>
             {profiles.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 className={'avatar-pill' + (assignee === p.id ? ' on' : '')}
-                onClick={() => setAssignee(assignee === p.id ? '' : p.id)}
+                onClick={() => { setMine(false); setAssignee(assignee === p.id ? '' : p.id) }}
                 title={p.name}
               >
                 <Avatar user={p} size={20} />
                 <span>{p.name}</span>
               </button>
             ))}
-            <button type="button" className={'filter-chip' + (assignee === 'none' ? ' on' : '')} onClick={() => setAssignee(assignee === 'none' ? '' : 'none')}>Без исп.</button>
+            <button type="button" className={'filter-chip' + (assignee === 'none' ? ' on' : '')} onClick={() => { setMine(false); setAssignee(assignee === 'none' ? '' : 'none') }}>Без исп.</button>
           </div>
 
           <select className="select inline" value={priority} onChange={(e) => setPriority(e.target.value as '' | Priority)}>
@@ -1025,9 +646,10 @@ export default function BoardPage() {
                     onStopRename={() => setRenamingColId((cur) => (cur === c.id ? null : cur))}
                     onOpenMenu={(x, y) => setColMenu({ colId: c.id, x, y })}
                     onShowDone={() => setHideDone(false)}
-                    onOpen={open}
+                    onOpen={openTask}
+                    showStage={mine}
                     defaults={newTaskDefaults}
-                    stageKey={activeStageId ?? 'empty'}
+                    stageKey={mine ? 'mine' : activeStageId ?? 'empty'}
                     isOverCol={overColId === c.id}
                   />
                 )

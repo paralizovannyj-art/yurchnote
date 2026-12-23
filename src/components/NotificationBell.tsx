@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { Bell, CheckCheck, MessageSquare, Trash2, UserCheck, X } from 'lucide-react'
-import { useStore } from '../store'
+import { AtSign, Bell, CheckCheck, MessageSquare, Trash2, UserCheck, X } from 'lucide-react'
+import { usePick, useStore } from '../store'
 import { Avatar, useEsc } from './ui'
 import { relTime } from '../lib/dates'
 import { effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
@@ -14,7 +14,7 @@ function Popover({
   anchor: HTMLButtonElement
   onClose: () => void
 }) {
-  const { me, notifications, profiles, tasks, milestones, patch, del, toast } = useStore()
+  const { me, notifications, profiles, tasks, milestones, patch, del, toast } = usePick('me', 'notifications', 'profiles', 'tasks', 'milestones', 'patch', 'del', 'toast')
   const navigate = useNavigate()
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<{ left: number; top: number; bottom?: number }>({ left: 12, top: 64 })
@@ -111,6 +111,7 @@ function Popover({
             const actor = profiles.find((p) => p.id === n.actor_id)
             const task = tasks.find((t) => t.id === n.task_id)
             const isComment = n.type === 'comment'
+            const isMention = n.type === 'mention'
             const openFromNotif = () => {
               if (!n.read) patch('notifications', n.id, { read: true })
               if (!task) {
@@ -140,16 +141,16 @@ function Popover({
                 <div className="notif-av-wrap">
                   <Avatar user={actor} size={26} />
                   <span className={'notif-type-badge ' + n.type} aria-hidden>
-                    {isComment ? <MessageSquare size={9} /> : <UserCheck size={9} />}
+                    {isMention ? <AtSign size={9} /> : isComment ? <MessageSquare size={9} /> : <UserCheck size={9} />}
                   </span>
                 </div>
                 <div className="notif-body">
                   <div className="notif-text">
                     <strong>{actor?.name ?? 'Кто-то'}</strong>{' '}
-                    {isComment ? 'прокомментировал(а)' : 'назначил(а) вас на задачу'}{' '}
+                    {isMention ? 'упомянул(а) вас в задаче' : isComment ? 'прокомментировал(а)' : 'назначил(а) вас на задачу'}{' '}
                     <span className="notif-task">«{task?.title ?? 'Задача'}»</span>
                   </div>
-                  {isComment && n.body && <div className="notif-snippet">{n.body}</div>}
+                  {(isComment || isMention) && n.body && <div className="notif-snippet">{n.body}</div>}
                   <div className="notif-time">{relTime(n.created_at)}</div>
                 </div>
                 <div className="notif-side">

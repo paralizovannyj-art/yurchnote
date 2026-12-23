@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Check, Diamond, Plus, Trash2 } from 'lucide-react'
-import { useStore, byPos } from '../../store'
+import { usePick, byPos } from '../../store'
 import { ConfirmDialog, Modal, Swatches, PALETTE } from '../../components/ui'
 import { uid } from '../../lib/positions'
 import type { Milestone, StageStatus } from '../../data/types'
@@ -20,7 +20,7 @@ export default function MilestoneModal({
   onClose: () => void
   onCreated?: (stageId: string) => void
 }) {
-  const { milestones, checkpoints, tasks, add, patch, del, deleteMilestoneMoveTasks, toast } = useStore()
+  const { milestones, checkpoints, tasks, add, patch, del, deleteMilestoneMoveTasks, toast } = usePick('milestones', 'checkpoints', 'tasks', 'add', 'patch', 'del', 'deleteMilestoneMoveTasks', 'toast')
   const [title, setTitle] = useState(milestone?.title ?? '')
   const [description, setDescription] = useState(milestone?.description ?? '')
   const [color, setColor] = useState(milestone?.color ?? PALETTE[milestones.length % PALETTE.length])
@@ -35,7 +35,7 @@ export default function MilestoneModal({
     if (status === 'active') {
       milestones.filter((m) => m.id !== milestone?.id && m.status === 'active').forEach((m) => patch('milestones', m.id, { status: 'upcoming' }))
     }
-    const data = { title: title.trim(), description, start_date: null, end_date: null, color, status }
+    const data = { title: title.trim(), description, color, status }
     if (milestone) {
       patch('milestones', milestone.id, data)
     } else {
@@ -52,7 +52,6 @@ export default function MilestoneModal({
       id: uid(),
       milestone_id: milestone.id,
       title: newCpTitle.trim(),
-      target_date: null,
       done: false,
       position: stageCps.length ? Math.max(...stageCps.map((c) => c.position)) + 1 : 1,
       created_at: new Date().toISOString(),

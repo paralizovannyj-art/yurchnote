@@ -1,8 +1,14 @@
 import { createClient } from '@supabase/supabase-js'
 import { resolveMediaFile } from '../lib/media'
-import { TABLES, TEXT_FIELD, type Api, type Profile, type Snapshot, type TableName } from './types'
+import { SaveError, TABLES, TEXT_FIELD, type Api, type NoteVersion, type Profile, type Snapshot, type TableName } from './types'
 
 const PAGE_SIZE = 1000
+
+function saveError(error: { message: string; code?: string }, status: number): SaveError {
+  // 0 — нет сети, 401 — истёк токен: такие ошибки проходят сами
+  const temporary = status === 0 || status >= 500 || [401, 408, 429].includes(status)
+  return new SaveError(error.message, error.code === '23505' ? 'duplicate' : temporary ? 'offline' : 'rejected')
+}
 
 export function createSupabaseApi(url: string, key: string): Api {
   const sb = createClient(url, key)
@@ -69,12 +75,12 @@ export function createSupabaseApi(url: string, key: string): Api {
       return snap as unknown as Snapshot
     },
     async insert(table, row) {
-      const { error } = await sb.from(table).insert(row as never)
-      if (error) throw new Error(error.message)
+      const { error, status } = await sb.from(table).insert(row as never)
+      if (error) throw saveError(error, status)
     },
     async update(table, id, patch) {
-      const { error } = await sb.from(table).update(patch as never).eq('id', id)
-      if (error) throw new Error(error.message)
+      const { error, status } = await sb.from(table).update(patch as never).eq('id', id)
+      if (error) throw saveError(error, status)
     },
     async saveText(table, id, patch, version) {
       const { data, error } = await sb.from(table)
@@ -91,8 +97,21 @@ export function createSupabaseApi(url: string, key: string): Api {
       return data ? { text: data[TEXT_FIELD[table]], version: data.updated_at } : null
     },
     async remove(table, id) {
-      const { error } = await sb.from(table).delete().eq('id', id)
+      const { error, status } = await sb.from(table).delete().eq('id', id)
+      if (error) throw saveError(error, status)
+    },
+    async run(op, args) {
+      const { error, status } = await sb.rpc(op, args as never)
+      if (error) throw saveError(error, status)
+    },
+    async noteVersions(noteId) {
+      const { data, error } = await sb.from('note_versions').select('*').eq('note_id', noteId).order('saved_at', { ascending: false }).limit(50)
       if (error) throw new Error(error.message)
+      return data as NoteVersion[]
+    },
+    async addNoteVersion(version) {
+      const { error, status } = await sb.from('note_versions').insert(version as never)
+      if (error) throw saveError(error, status)
     },
     async uploadMedia(file) {
       const resolved = resolveMediaFile(file)

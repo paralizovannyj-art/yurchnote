@@ -7,7 +7,7 @@ import { COLOR_NAMES_RE, isTextColor } from '../../lib/textColors'
 
 export type CalloutVariant = 'idea' | 'warn' | 'game' | 'info'
 
-const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/[^\s)]+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
+const MEDIA_TOKEN_RE = /!\[([^\]]*)\]\((https?:\/\/(?:\([^\s()]*\)|[^\s)])+|data:(?:(?:image|video|audio)\/[a-zA-Z0-9.+-]+|application\/ogg);base64,[a-zA-Z0-9+/=]+)\)/g
 
 export function splitTableCells(line: string): string[] {
   let s = line.trim()
@@ -93,7 +93,8 @@ function makeMediaNode(rawAlt: string, src: string): JSONContent {
   }
 }
 
-const BASE_TOKEN_RE = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\))/u
+// В адресе допускаются парные скобки: https://…/Doom_(1993)
+const BASE_TOKEN_RE = /(\[\[([^\]\n]+)\]\]|`([^`\n]+)`|\*\*\*([^*\n]+?)\*\*\*|\*\*([^\n]+?)\*\*|~~([^\n]+?)~~|\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*|(?<![\p{L}\p{N}_])_([^_\s](?:[^_\n]*?[^_\s])?)_(?![\p{L}\p{N}_])|\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)(?:\([^\s()]*\)|[^\s)])+)\))/u
 const INLINE_TOKEN_RE = new RegExp(`${BASE_TOKEN_RE.source}|\\{(${COLOR_NAMES_RE})\\|([^\\n]+?)\\}`, 'gu')
 
 type MarkSpec = { type: string; attrs?: Record<string, unknown> }

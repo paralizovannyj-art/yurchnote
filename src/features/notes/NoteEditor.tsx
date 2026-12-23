@@ -1,0 +1,776 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { useSyncedText } from '../../lib/useSyncedText'
+import {
+  Check, History, Image as ImageIcon, LayoutGrid, Link2, ListTree, Lock, LockOpen, Maximize2, Minimize2, MoveVertical,
+  PanelLeftClose, PanelLeftOpen, Pin, PinOff, Trash2, Upload,
+} from 'lucide-react'
+import { api } from '../../data'
+import { usePick, useStore } from '../../store'
+import { ConfirmDialog, prio, useOpenTask } from '../../components/ui'
+import { EmojiPicker } from '../../components/EmojiPicker'
+import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
+import { relTime } from '../../lib/dates'
+import { IMAGE_ACCEPT } from '../../lib/media'
+import { NOTE_COVER_PRESETS, resolveNoteCover } from '../../lib/notesNav'
+import { GAMEDEV_TEMPLATES, type GamedevTemplate } from '../../lib/templates'
+import { createEmptyMoodboardContent, isMoodboardContent } from '../../lib/moodboard'
+import MoodboardView from './MoodboardView'
+import { NoteHistory } from './NoteHistory'
+import type { Note, NoteFolder, NoteVersion } from '../../data/types'
+
+export function NoteEditor({
+  note,
+  folders,
+  listHidden,
+  onToggleList,
+  onCreateFolderForNote,
+  onSelectNote,
+}: {
+  note: Note
+  folders: NoteFolder[]
+  listHidden: boolean
+  onToggleList: () => void
+  onCreateFolderForNote: (noteId: string) => void
+  onSelectNote: (noteId: string) => void
+}) {
+  const { patch, del, profiles, notes, tasks, columns, me, toast } = usePick('patch', 'del', 'profiles', 'notes', 'tasks', 'columns', 'me', 'toast')
+  const { open: openTask } = useOpenTask()
+  const [title, setTitle] = useState(note.title)
+  const [content, setContent] = useState(note.content)
+  const [icon, setIcon] = useState(note.icon)
+  const [coverUrl, setCoverUrl] = useState<string | null>(note.cover_url ?? null)
+  const [coverY, setCoverY] = useState<number>(typeof note.cover_y === 'number' ? note.cover_y : 50)
+  const [uploading, setUploading] = useState(false)
+  const [coverUploading, setCoverUploading] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const [wide, setWide] = useState(() => localStorage.getItem('notes-wide') === '1')
+  const [showToc, setShowToc] = useState(true)
+  const [headings, setHeadings] = useState<DocHeading[]>([])
+  const [iconPicker, setIconPicker] = useState(false)
+  const [iconPos, setIconPos] = useState({ left: 24, top: 96 })
+  const [coverPicker, setCoverPicker] = useState(false)
+  const [coverPickerPos, setCoverPickerPos] = useState({ left: 24, top: 96 })
+  const [coverTab, setCoverTab] = useState<'presets' | 'upload' | 'url'>('presets')
+  const [coverLinkInput, setCoverLinkInput] = useState('')
+  const [repositioning, setRepositioning] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [history, setHistory] = useState(false)
+
+  const iconBtnRef = useRef<HTMLButtonElement>(null)
+  const coverFileRef = useRef<HTMLInputElement>(null)
+  const coverBannerRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const editorApiRef = useRef<RichEditorHandle | null>(null)
+  const deletedRef = useRef(false)
+  const latestRef = useRef({
+    title,
+    content,
+    icon,
+    coverUrl,
+    coverY,
+    noteTitle: note.title,
+    noteContent: note.content,
+    noteIcon: note.icon,
+    noteCoverUrl: note.cover_url ?? null,
+    noteCoverY: typeof note.cover_y === 'number' ? note.cover_y : 50,
+    meId: me?.id ?? null,
+  })
+  latestRef.current = {
+    title,
+    content,
+    icon,
+    coverUrl,
+    coverY,
+    noteTitle: note.title,
+    noteContent: note.content,
+    noteIcon: note.icon,
+    noteCoverUrl: note.cover_url ?? null,
+    noteCoverY: typeof note.cover_y === 'number' ? note.cover_y : 50,
+    meId: me?.id ?? null,
+  }
+
+  useEffect(() => { if (document.activeElement !== titleRef.current) setTitle(note.title) }, [note.title])
+  const markContentSaved = useSyncedText({
+    stored: note.content, local: content, setLocal: setContent, busy: uploading, editorApiRef,
+  })
+  const unsaved = useStore((s) => !!s.unsaved['notes:' + note.id] || !!s.unsent['notes:' + note.id])
+  useEffect(() => { setIcon(note.icon) }, [note.icon])
+  useEffect(() => { setCoverUrl(note.cover_url ?? null) }, [note.cover_url])
+  useEffect(() => { setCoverY(typeof note.cover_y === 'number' ? note.cover_y : 50) }, [note.cover_y])
+
+  useEffect(() => {
+    if (!iconPicker) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (!target.closest('.gdd-icon-wrap') && !target.closest('.gdd-icon-popover')) setIconPicker(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setIconPicker(false)
+      }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [iconPicker])
+
+  useEffect(() => {
+    if (!coverPicker) return
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      if (!target.closest('.gdd-cover-popover') && !target.closest('.gdd-cover-trigger')) setCoverPicker(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setCoverPicker(false)
+      }
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [coverPicker])
+
+  const dirty =
+    title !== note.title ||
+    content !== note.content ||
+    icon !== note.icon ||
+    (coverUrl ?? null) !== (note.cover_url ?? null) ||
+    coverY !== (typeof note.cover_y === 'number' ? note.cover_y : 50)
+
+  const flush = () => {
+    if (deletedRef.current || !useStore.getState().notes.some((n) => n.id === note.id)) return
+    const cur = latestRef.current
+    const cleanTitle = cur.title.trim() || 'Без названия'
+    const cleanIcon = cur.icon || '📄'
+    if (
+      cleanTitle !== cur.noteTitle ||
+      cur.content !== cur.noteContent ||
+      cleanIcon !== cur.noteIcon ||
+      cur.coverUrl !== cur.noteCoverUrl ||
+      cur.coverY !== cur.noteCoverY
+    ) {
+      markContentSaved(cur.content)
+      patch('notes', note.id, {
+        title: cleanTitle,
+        content: cur.content,
+        icon: cleanIcon,
+        cover_url: cur.coverUrl,
+        cover_y: cur.coverY,
+        updated_at: new Date().toISOString(),
+        updated_by: cur.meId,
+      })
+    }
+  }
+
+  useEffect(() => {
+    if (!dirty || uploading || coverUploading) return
+    const h = setTimeout(flush, 600)
+    return () => clearTimeout(h)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [title, content, uploading, coverUploading, icon, coverUrl, coverY])
+
+  useEffect(() => {
+    window.addEventListener('beforeunload', flush)
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      flush()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note.id])
+
+  const openCoverPickerFrom = (el: HTMLElement | null) => {
+    if (el) {
+      const r = el.getBoundingClientRect()
+      setCoverPickerPos({
+        left: Math.max(12, Math.min(r.left, window.innerWidth - 332)),
+        top: Math.max(12, Math.min(r.bottom + 8, window.innerHeight - 310)),
+      })
+    }
+    setCoverLinkInput(coverUrl && !coverUrl.startsWith('preset:') ? coverUrl : '')
+    setCoverPicker(true)
+  }
+
+  const applyCover = (nextUrl: string | null, nextY = 50) => {
+    const cleanY = Math.round(Math.max(0, Math.min(100, nextY)))
+    setCoverUrl(nextUrl)
+    setCoverY(cleanY)
+    setRepositioning(false)
+    patch('notes', note.id, {
+      cover_url: nextUrl,
+      cover_y: cleanY,
+      updated_at: new Date().toISOString(),
+      updated_by: me?.id ?? null,
+    })
+  }
+
+  const uploadCoverFile = async (file: File) => {
+    setCoverUploading(true)
+    try {
+      const url = await api.uploadMedia(file)
+      applyCover(url, 50)
+      setCoverPicker(false)
+    } catch (err) {
+      toast('Не удалось загрузить обложку: ' + (err as Error).message)
+    } finally {
+      setCoverUploading(false)
+    }
+  }
+
+  const startCoverReposition = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!repositioning || locked) return
+    if ((e.target as HTMLElement).closest('button')) return
+    e.preventDefault()
+    const banner = coverBannerRef.current
+    const h = banner?.getBoundingClientRect().height || 200
+    const startY = e.clientY
+    const startVal = coverY
+    let lastVal = startVal
+
+    const onMove = (ev: PointerEvent) => {
+      const deltaPct = ((ev.clientY - startY) / h) * 100
+      lastVal = Math.round(Math.max(0, Math.min(100, startVal - deltaPct)))
+      setCoverY(lastVal)
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      patch('notes', note.id, {
+        cover_y: lastVal,
+        updated_at: new Date().toISOString(),
+        updated_by: me?.id ?? null,
+      })
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const restoreVersion = async (v: NoteVersion) => {
+    try {
+      // Текущий текст тоже остаётся в истории
+      const current = latestRef.current.content
+      if (current.trim()) {
+        await api.addNoteVersion({
+          note_id: note.id, title: latestRef.current.title, content: current,
+          author_id: me?.id ?? null, created_at: new Date().toISOString(),
+        })
+      }
+      setContent(v.content)
+      editorApiRef.current?.setMarkdown(v.content)
+      toast('Версия возвращена. Предыдущий текст сохранён в истории')
+    } catch (err) {
+      toast('Не удалось вернуть версию: ' + (err as Error).message)
+    }
+  }
+
+  const backlinks = useMemo(() => {
+    const idToken = `[[note:${note.id}|`.toLowerCase()
+    const idExact = `[[note:${note.id}]]`.toLowerCase()
+    const cleanTitle = note.title.trim().toLowerCase()
+    const titleToken = cleanTitle ? `[[note:${cleanTitle}]]` : ''
+
+    const matchesText = (text: string) => {
+      if (!text) return false
+      const lower = text.toLowerCase()
+      if (lower.includes(idToken) || lower.includes(idExact)) return true
+      if (titleToken && lower.includes(titleToken)) return true
+      return false
+    }
+
+    const fromNotes = notes.filter((n) => n.id !== note.id && matchesText(n.content))
+    const fromTasks = tasks.filter((t) => matchesText(t.description))
+    return { notes: fromNotes, tasks: fromTasks }
+  }, [notes, tasks, note.id, note.title])
+
+  const cover = resolveNoteCover(coverUrl, coverY)
+
+  const toggleWide = () => {
+    setWide((w) => {
+      const next = !w
+      localStorage.setItem('notes-wide', next ? '1' : '0')
+      return next
+    })
+  }
+
+  const who = profiles.find((p) => p.id === note.updated_by)
+  const validFolderId = folders.some((f) => f.id === note.folder_id) ? note.folder_id! : ''
+  const isMoodboard = isMoodboardContent(content)
+
+  return (
+    <div className="note-editor gdd-shell">
+      <div className="gdd-topbar">
+        <div className="gdd-topbar-left">
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={onToggleList}
+            title={listHidden ? 'Показать папки и заметки' : 'Скрыть боковую панель'}
+          >
+            {listHidden ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+          </button>
+
+          <select
+            className="select inline note-folder-sel"
+            value={validFolderId}
+            disabled={locked}
+            onChange={(e) => {
+              if (e.target.value === '__new__') { onCreateFolderForNote(note.id); return }
+              const nextId = e.target.value || null
+              patch('notes', note.id, {
+                folder_id: nextId,
+                updated_at: new Date().toISOString(),
+                updated_by: me?.id ?? null,
+              })
+            }}
+            title="Папка документа"
+          >
+            <option value="">📄 Без папки</option>
+            {folders.map((f) => <option key={f.id} value={f.id}>{f.icon} {f.name}</option>)}
+            <option value="__new__">+ Новая папка…</option>
+          </select>
+
+          <span className="gdd-status muted">
+            {uploading || coverUploading
+              ? 'Загрузка файлов…'
+              : unsaved
+              ? 'Не сохранено — повторяем попытку…'
+              : dirty
+              ? 'Сохранение…'
+              : `Сохранено · ${who ? who.name + ', ' : ''}${relTime(note.updated_at)}`}
+          </span>
+        </div>
+
+        <div className="gdd-topbar-right">
+          {!isMoodboard && headings.length >= 2 && (
+            <button
+              type="button"
+              className={'icon-btn sm' + (showToc ? ' active-tool' : '')}
+              onClick={() => setShowToc((v) => !v)}
+              title={showToc ? 'Скрыть оглавление' : 'Показать оглавление'}
+            >
+              <ListTree size={15} />
+            </button>
+          )}
+          <button
+            type="button"
+            className={'icon-btn sm' + (wide ? ' active-tool' : '')}
+            onClick={toggleWide}
+            title={wide ? 'Узкая страница (как в Notion)' : 'На всю ширину'}
+          >
+            {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+          <button
+            type="button"
+            className={'icon-btn sm' + (locked ? ' active-tool' : '')}
+            onClick={() => setLocked((v) => !v)}
+            title={locked ? 'Разблокировать редактирование' : 'Режим только для чтения'}
+          >
+            {locked ? <Lock size={15} /> : <LockOpen size={15} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={() => { flush(); setHistory(true) }}
+            title="История версий"
+            aria-label="История версий"
+          >
+            <History size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={() => patch('notes', note.id, { pinned: !note.pinned })}
+            title={note.pinned ? 'Открепить' : 'Закрепить'}
+          >
+            {note.pinned ? <PinOff size={15} /> : <Pin size={15} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn sm"
+            onClick={() => setConfirm(true)}
+            title="Удалить заметку"
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="gdd-body-wrap">
+        <div className={'gdd-canvas' + (cover.kind !== 'none' ? ' has-cover' : '')}>
+          {cover.kind !== 'none' && (
+            <div
+              ref={coverBannerRef}
+              className={'gdd-cover-banner' + (repositioning ? ' repositioning' : '')}
+              onPointerDown={startCoverReposition}
+            >
+              {cover.kind === 'preset' ? (
+                <div className="gdd-cover-bg" style={{ background: cover.value }} />
+              ) : (
+                <img
+                  className="gdd-cover-img"
+                  src={cover.value}
+                  alt=""
+                  draggable={false}
+                  style={{ objectPosition: `50% ${cover.posY}%` }}
+                />
+              )}
+              <div className="gdd-cover-fade" />
+
+              {!locked && (
+                <div className="gdd-cover-actions">
+                  {repositioning ? (
+                    <>
+                      <span className="gdd-cover-hint">Потяните обложку вверх или вниз</span>
+                      <button type="button" className="gdd-cover-btn primary" onClick={() => setRepositioning(false)}>
+                        Готово
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="gdd-cover-btn gdd-cover-trigger"
+                        onClick={(e) => openCoverPickerFrom(e.currentTarget)}
+                      >
+                        <ImageIcon size={13} />Сменить
+                      </button>
+                      {cover.kind === 'image' && (
+                        <button
+                          type="button"
+                          className="gdd-cover-btn"
+                          onClick={() => setRepositioning(true)}
+                          title="Настроить вертикальную позицию"
+                        >
+                          <MoveVertical size={13} />Позиция
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="gdd-cover-btn danger"
+                        onClick={() => applyCover(null, 50)}
+                        title="Убрать обложку"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className={'gdd-page' + (isMoodboard ? ' moodboard' : '') + (wide ? ' wide' : listHidden ? ' roomy' : '') + (cover.kind !== 'none' ? ' with-cover' : '')}>
+            <div className={'gdd-hero-wrap' + (coverPicker ? ' picker-open' : '')}>
+              {cover.kind === 'none' && !locked && (
+                <div className="gdd-hero-hover-bar">
+                  <button
+                    type="button"
+                    className="gdd-add-cover-btn gdd-cover-trigger"
+                    onClick={(e) => openCoverPickerFrom(e.currentTarget)}
+                  >
+                    <ImageIcon size={13} />+ Обложка
+                  </button>
+                </div>
+              )}
+
+              <div className="gdd-hero">
+                <div className="gdd-icon-wrap">
+                  <button
+                    ref={iconBtnRef}
+                    type="button"
+                    className="gdd-icon-btn"
+                    disabled={locked}
+                    onClick={() => {
+                      if (!iconPicker && iconBtnRef.current) {
+                        const r = iconBtnRef.current.getBoundingClientRect()
+                        setIconPos({
+                          left: Math.max(12, Math.min(r.left, window.innerWidth - 324)),
+                          top: Math.max(12, Math.min(r.bottom + 8, window.innerHeight - 340)),
+                        })
+                      }
+                      setIconPicker((v) => !v)
+                    }}
+                    title="Сменить иконку документа"
+                  >
+                    {icon || '📄'}
+                  </button>
+                  {iconPicker && !locked && createPortal(
+                    <div className="gdd-icon-popover glass" style={{ left: iconPos.left, top: iconPos.top }}>
+                      <EmojiPicker
+                        value={icon}
+                        onChange={(em) => { setIcon(em); setIconPicker(false) }}
+                        onCustomChange={setIcon}
+                      />
+                    </div>,
+                    document.body,
+                  )}
+                </div>
+
+                {locked ? (
+                  <h1 className="gdd-title">{title || 'Без названия'}</h1>
+                ) : (
+                  <input
+                    ref={titleRef}
+                    className="gdd-title"
+                    placeholder="Без названия"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        editorApiRef.current?.focus()
+                      }
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+
+            {isMoodboard ? (
+              <MoodboardView
+                content={content}
+                onChange={setContent}
+                onUploadingChange={setUploading}
+                locked={locked}
+              />
+            ) : (
+              <>
+                {!locked && !content.trim() && (
+                  <div className="template-bar">
+                    <span className="template-bar-label">Шаблон:</span>
+                    {GAMEDEV_TEMPLATES.map((tpl: GamedevTemplate) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className="template-chip"
+                        onClick={() => {
+                          setContent(tpl.noteBody)
+                          editorApiRef.current?.setMarkdown(tpl.noteBody)
+                          setIcon(tpl.icon)
+                          if (!title.trim() || title.trim() === 'Без названия') {
+                            setTitle(tpl.defaultNoteTitle)
+                            setTimeout(() => {
+                              const input = titleRef.current
+                              if (input) {
+                                input.focus()
+                                input.setSelectionRange(tpl.defaultNoteTitle.length, tpl.defaultNoteTitle.length)
+                              }
+                            }, 0)
+                          }
+                        }}
+                      >
+                        <span>{tpl.icon}</span>
+                        <span>{tpl.label}</span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="template-chip"
+                      onClick={() => {
+                        setContent(createEmptyMoodboardContent())
+                        setIcon('🖼️')
+                        if (!title.trim() || title.trim() === 'Без названия') {
+                          setTitle('Новый мудборд')
+                          setTimeout(() => { titleRef.current?.focus(); titleRef.current?.select() }, 0)
+                        }
+                      }}
+                    >
+                      <span>🖼️</span>
+                      <span>Мудборд</span>
+                    </button>
+                  </div>
+                )}
+
+                <LazyRichDocEditor
+                  value={content}
+                  onChange={setContent}
+                  onUploadingChange={setUploading}
+                  onHeadingsChange={setHeadings}
+                  editable={!locked}
+                  variant="document"
+                  placeholder="Начните писать диздок… Введите «/» для таблиц, спойлеров и врезок, «[[» для ссылок на заметки и задачи, или вставьте медиа (Ctrl+V)"
+                  editorApiRef={editorApiRef}
+                />
+              </>
+            )}
+
+            {(backlinks.notes.length > 0 || backlinks.tasks.length > 0) && (
+              <div className="gdd-backlinks">
+                <div className="gdd-backlinks-head">
+                  <Link2 size={13} />
+                  <span>Упоминается в ({backlinks.notes.length + backlinks.tasks.length})</span>
+                </div>
+                <div className="gdd-backlinks-list">
+                  {backlinks.notes.map((bn) => {
+                    const isMb = isMoodboardContent(bn.content)
+                    return (
+                      <button
+                        key={bn.id}
+                        type="button"
+                        className={'note-ref' + (isMb ? ' moodboard' : '')}
+                        onClick={() => onSelectNote(bn.id)}
+                      >
+                        <span className="note-ref-ic">{bn.icon || (isMb ? '🖼️' : '📄')}</span>
+                        <span>{bn.title}</span>
+                        {isMb && <LayoutGrid size={11} className="note-ref-mb" />}
+                      </button>
+                    )
+                  })}
+                  {backlinks.tasks.map((bt) => {
+                    const isDone = !!columns.find((c) => c.id === bt.column_id)?.is_done
+                    const p = prio(bt.priority)
+                    return (
+                      <button
+                        key={bt.id}
+                        type="button"
+                        className={'task-ref' + (isDone ? ' done' : '')}
+                        onClick={() => openTask(bt.id)}
+                      >
+                        {isDone
+                          ? <span className="task-ref-check"><Check size={10} /></span>
+                          : <span className="dot" style={{ background: p.color }} />}
+                        <span>{bt.title}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <input
+          ref={coverFileRef}
+          type="file"
+          accept={IMAGE_ACCEPT}
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            if (file) void uploadCoverFile(file)
+          }}
+        />
+
+        {coverPicker && !locked && createPortal(
+          <div className="gdd-cover-popover glass" style={{ left: coverPickerPos.left, top: coverPickerPos.top }}>
+            <div className="cover-tabs">
+              <button type="button" className={'cover-tab' + (coverTab === 'presets' ? ' on' : '')} onClick={() => setCoverTab('presets')}>
+                Градиенты
+              </button>
+              <button type="button" className={'cover-tab' + (coverTab === 'upload' ? ' on' : '')} onClick={() => setCoverTab('upload')}>
+                Загрузить
+              </button>
+              <button type="button" className={'cover-tab' + (coverTab === 'url' ? ' on' : '')} onClick={() => setCoverTab('url')}>
+                Ссылка
+              </button>
+            </div>
+
+            {coverTab === 'presets' && (
+              <div className="cover-presets-grid">
+                {NOTE_COVER_PRESETS.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={'cover-preset-btn' + (coverUrl === p.id ? ' on' : '')}
+                    style={{ background: p.gradient }}
+                    onClick={() => { applyCover(p.id, 50); setCoverPicker(false) }}
+                  >
+                    <span>{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {coverTab === 'upload' && (
+              <div className="cover-upload-box">
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={coverUploading}
+                  onClick={() => coverFileRef.current?.click()}
+                >
+                  <Upload size={14} />
+                  {coverUploading ? 'Загрузка…' : 'Выбрать изображение'}
+                </button>
+                <span className="muted" style={{ fontSize: 11.5, textAlign: 'center' }}>
+                  Концепт-арт локации, персонажа или скрин билда (PNG, JPG, WebP)
+                </span>
+              </div>
+            )}
+
+            {coverTab === 'url' && (
+              <form
+                className="cover-url-form"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  const trimmed = coverLinkInput.trim()
+                  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+                    toast('Введите ссылку, начинающуюся с https://')
+                    return
+                  }
+                  applyCover(trimmed, 50)
+                  setCoverPicker(false)
+                }}
+              >
+                <input
+                  className="input"
+                  placeholder="https://…/art.jpg"
+                  value={coverLinkInput}
+                  onChange={(e) => setCoverLinkInput(e.target.value)}
+                  autoFocus
+                />
+                <button type="submit" className="btn primary">Применить</button>
+              </form>
+            )}
+
+            {cover.kind !== 'none' && (
+              <button
+                type="button"
+                className="cover-remove-link"
+                onClick={() => { applyCover(null, 50); setCoverPicker(false) }}
+              >
+                <Trash2 size={12} />Убрать обложку
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
+
+        {!isMoodboard && showToc && headings.length >= 2 && (
+          <aside className="gdd-toc" aria-label="Оглавление">
+            <div className="gdd-toc-title">Оглавление</div>
+            {headings.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                className={`gdd-toc-item lvl-${h.level}`}
+                onClick={() => editorApiRef.current?.scrollToPos(h.pos)}
+              >
+                {h.text}
+              </button>
+            ))}
+          </aside>
+        )}
+      </div>
+
+      {history && <NoteHistory noteId={note.id} onRestore={(v) => { void restoreVersion(v) }} onClose={() => setHistory(false)} />}
+
+      {confirm && (
+        <ConfirmDialog
+          text={`Заметка «${note.title}» переместится в корзину.`}
+          onConfirm={() => { flush(); deletedRef.current = true; del('notes', note.id) }}
+          onClose={() => setConfirm(false)}
+        />
+      )}
+    </div>
+  )
+}
+

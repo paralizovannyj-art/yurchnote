@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import {
   Check, CheckCircle2, ChevronRight, Copy, Eye, Flag, Layers, Pencil, RotateCcw, Trash2, UserCheck, UserMinus,
 } from 'lucide-react'
-import { useStore, byPos } from '../store'
+import { usePick, useStore, byPos } from '../store'
 import { Avatar, PRIORITIES, useEsc, useOpenTask } from './ui'
 import { createTask, effectiveTaskStageId } from '../lib/tasks'
 import type { Priority, Task } from '../data/types'
@@ -38,7 +38,7 @@ export function useActiveContextTaskId(): string | null {
 }
 
 function MenuInner({ task, x, y, onClose }: { task: Task; x: number; y: number; onClose: () => void }) {
-  const { me, profiles, columns, milestones, tasks, patch, del, toast } = useStore()
+  const { me, profiles, columns, milestones, tasks, patch, del, toast } = usePick('me', 'profiles', 'columns', 'milestones', 'tasks', 'patch', 'del', 'toast')
   const { open } = useOpenTask()
   const menuRef = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ left: x, top: y, flipLeft: false })

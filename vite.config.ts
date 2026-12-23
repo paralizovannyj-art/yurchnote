@@ -9,6 +9,8 @@ export default defineConfig({
       output: {
         codeSplitting: {
           groups: [
+            // Иначе React попадает в чанк редактора и тот грузится сразу
+            { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store)[\\/]/, priority: 10 },
             { name: 'supabase', test: /node_modules[\\/]@supabase/ },
             { name: 'markdown', test: /node_modules[\\/](react-markdown|remark-|rehype-|unified|mdast-|micromark|hast-|unist-|vfile)/ },
             { name: 'prosemirror', test: /node_modules[\\/](prosemirror-|@tiptap[\\/]pm|orderedmap|rope-sequence|w3c-keyname)/ },

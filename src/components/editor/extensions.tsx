@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { Mark, Node, mergeAttributes, type Editor } from '@tiptap/core'
 import { NodeViewContent, NodeViewWrapper, ReactNodeViewRenderer, useEditorState, type NodeViewProps } from '@tiptap/react'
 import { Check, ChevronRight, LayoutGrid, Loader2, Maximize2, Plus, Trash2, X } from 'lucide-react'
-import { useStore } from '../../store'
+import { usePick } from '../../store'
 import { prio, useOpenTask } from '../ui'
 import { createTask } from '../../lib/tasks'
 import { requestOpenNote } from '../../lib/notesNav'
@@ -836,7 +836,7 @@ export const DocToggle = Node.create({
 function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
   const noteId = String(node.attrs.noteId ?? '').trim()
   const title = String(node.attrs.title ?? '').trim()
-  const { notes, note_folders, add, me } = useStore()
+  const { notes, note_folders, add, me } = usePick('notes', 'note_folders', 'add', 'me')
   const { close } = useOpenTask()
   const navigate = useNavigate()
 
@@ -889,7 +889,6 @@ function NoteRefView({ node, updateAttributes, editor }: NodeViewProps) {
             title: label,
             content: '',
             icon: '📄',
-            folder: '',
             folder_id: null,
             pinned: false,
             position: maxPos + 1,
@@ -941,7 +940,7 @@ export const NoteRefNode = Node.create({
 
 function TaskRefView({ node }: NodeViewProps) {
   const title = String(node.attrs.title ?? '')
-  const { tasks, columns, milestones } = useStore()
+  const { tasks, columns, milestones } = usePick('tasks', 'columns', 'milestones')
   const { open } = useOpenTask()
 
   const found = tasks.find((t) => t.title.toLowerCase() === title.toLowerCase())

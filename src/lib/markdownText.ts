@@ -6,7 +6,7 @@ const PUNCT_CHAR_RE = new RegExp(PUNCT)
 const CODE_OR_ESCAPED_RE = new RegExp(`(\`[^\`\\n]+\`)|\\\\(${PUNCT})`, 'g')
 const WORD_RE = /[\p{L}\p{N}]/u
 // Ссылки [текст](url), картинки и [[вики-ссылки]], введённые вручную, остаются рабочими
-const RAW_TOKEN_RE = /(!?\[[^\]\n]*\]\([^\s)]+\)|\[\[[^\]\n]+\]\])/g
+const RAW_TOKEN_RE = /(!?\[[^\]\n]*\]\((?:\([^\s()]*\)|[^\s)])+\)|\[\[[^\]\n]+\]\])/g
 
 const PUA_BASE = 0xe000
 const PUA_RE = /[\ue021-\ue07e]/g

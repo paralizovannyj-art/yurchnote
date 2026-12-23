@@ -61,7 +61,7 @@ export function createTask(title: string, columnId?: string, extra: Partial<Task
   const task: Task = {
     id: uid(), title: title.trim(), description: '', column_id: col,
     milestone_id, checkpoint_id: null, assignee_id: null,
-    priority: 'medium', label_ids: [], related_ids: [], due_date: null, position,
+    priority: 'medium', label_ids: [], related_ids: [], position,
     created_by: s.me?.id ?? null, created_at: now, updated_at: now, ...extra,
   }
   s.add('tasks', task)

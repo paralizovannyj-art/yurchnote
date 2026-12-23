@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { useStore } from '../../store'
+import { usePick } from '../../store'
 import { Modal, PALETTE, Swatches } from '../../components/ui'
 import { EmojiPicker } from '../../components/EmojiPicker'
 import { uid } from '../../lib/positions'
@@ -16,7 +16,7 @@ export function FolderModal({
   onCreated?: (folderId: string) => void
   onRequestDelete?: (folder: NoteFolder) => void
 }) {
-  const { note_folders, add, patch } = useStore()
+  const { note_folders, add, patch } = usePick('note_folders', 'add', 'patch')
   const [name, setName] = useState(folder?.name ?? '')
   const [icon, setIcon] = useState(folder?.icon ?? '📁')
   const [color, setColor] = useState(folder?.color ?? PALETTE[0])
@@ -101,7 +101,7 @@ export function DeleteFolderModal({
   otherFolders: NoteFolder[]
   onClose: () => void
 }) {
-  const { deleteFolderMoveNotes, deleteFolderWithNotes } = useStore()
+  const { deleteFolderMoveNotes, deleteFolderWithNotes } = usePick('deleteFolderMoveNotes', 'deleteFolderWithNotes')
   const [targetId, setTargetId] = useState<string>('')
 
   const moveAndDelete = () => {

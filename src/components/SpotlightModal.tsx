@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   Check, CornerDownLeft, FilePlus2, Flag, LayoutGrid, Moon, Plus, Search, Sun, X,
 } from 'lucide-react'
-import { byPos, useStore } from '../store'
+import { byPos, usePick } from '../store'
 import { Avatar, EscGuard, prio } from './ui'
 import { createTask, effectiveTaskStageId, requestSwitchBoardStage } from '../lib/tasks'
 import { requestOpenNote } from '../lib/notesNav'
@@ -72,9 +72,7 @@ export function SpotlightModal() {
 
   const navigate = useNavigate()
   const [theme, toggleTheme] = useTheme()
-  const {
-    notes, note_folders, tasks, subtasks, columns, milestones, labels, profiles, add, me,
-  } = useStore()
+  const { notes, note_folders, tasks, subtasks, columns, milestones, labels, profiles, add, me } = usePick('notes', 'note_folders', 'tasks', 'subtasks', 'columns', 'milestones', 'labels', 'profiles', 'add', 'me')
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -121,7 +119,6 @@ export function SpotlightModal() {
         title: isMb ? 'Новый мудборд' : 'Без названия',
         content: isMb ? createEmptyMoodboardContent() : '',
         icon: isMb ? '🖼️' : '📄',
-        folder: '',
         folder_id: null,
         pinned: false,
         position: maxPos + 1,
