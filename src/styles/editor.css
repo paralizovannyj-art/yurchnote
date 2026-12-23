@@ -380,7 +380,24 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   overflow: hidden;
   border: 1px solid var(--stroke);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--t), box-shadow var(--t);
+}
+/* Обводка фото при наведении; у видео свои элементы управления */
+@media (hover: hover) {
+  .doc-img-block:not(.doc-video-block, .uploading) .doc-img-frame:hover {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft), 0 12px 32px color-mix(in srgb, var(--accent) 28%, transparent);
+  }
+}
+/* При чтении клик открывает фото, поэтому оно ещё и слегка приближается */
+.ProseMirror[contenteditable='false'] .doc-img-block:not(.doc-video-block, .uploading) img {
+  cursor: zoom-in;
+  transition: transform 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ProseMirror[contenteditable='false'] .doc-img-block:not(.doc-video-block, .uploading) .doc-img-frame:hover img {
+    transform: scale(1.02);
+  }
 }
 /* Без фокуса выделение не показываем: заметку только открыли, на картинку ещё не нажимали */
 .ProseMirror-focused .doc-img-block.selected .doc-img-frame {
