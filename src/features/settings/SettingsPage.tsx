@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Download, RotateCcw, X } from 'lucide-react'
+import { Check, Download, LogOut, RotateCcw, X } from 'lucide-react'
 import { usePick, useStore } from '../../store'
 import { Avatar, ConfirmDialog, Swatches, PALETTE } from '../../components/ui'
 import type { Trash } from '../../store'
@@ -36,7 +36,7 @@ function trashItems(trash: Trash): TrashItem[] {
 }
 
 export default function SettingsPage() {
-  const { me, profiles, trash, patch, restoreTrash, removeTrash, clearTrash } = usePick('me', 'profiles', 'trash', 'patch', 'restoreTrash', 'removeTrash', 'clearTrash')
+  const { me, profiles, trash, patch, restoreTrash, removeTrash, clearTrash, signOut } = usePick('me', 'profiles', 'trash', 'patch', 'restoreTrash', 'removeTrash', 'clearTrash', 'signOut')
   const items = trashItems(trash)
   const [purging, setPurging] = useState<TrashItem | 'all' | null>(null)
   const [exporting, setExporting] = useState('')
@@ -93,10 +93,13 @@ export default function SettingsPage() {
                 </div>
               </div>
             )}
+            <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={() => { void signOut() }}>
+              <LogOut size={15} />Выйти
+            </button>
           </div>
 
           <div className="card-block">
-            <h2>Оформление и атмосфера</h2>
+            <h2>Оформление</h2>
             <div className="field">
               <label>Тема</label>
               <div className="seg" style={{ alignSelf: 'flex-start' }}>
@@ -106,7 +109,7 @@ export default function SettingsPage() {
             </div>
 
             <div className="field">
-              <label>Атмосфера фона</label>
+              <label>Фон</label>
               <div className="atmo-grid">
                 {ATMOSPHERES.map((a) => {
                   const active = atmosphere === a.id

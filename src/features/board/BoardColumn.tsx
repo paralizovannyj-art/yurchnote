@@ -12,7 +12,7 @@ import { Modal, useEsc } from '../../components/ui'
 import TaskCard from './TaskCard'
 import type { Column as Col, Task } from '../../data/types'
 
-const COL_DOTS = ['#8e8e93', '#0a84ff', '#ff9f0a', '#af52de', '#30d158']
+const COL_DOTS = ['#8e8e93', '#14b8a6', '#ff9f0a', '#af52de', '#30d158']
 
 export function ColumnMenu({
   col,
@@ -169,7 +169,7 @@ export function AddColumnSlot({ nextPos }: { nextPos: number }) {
   }
 
   return (
-    <div className="add-col-card glass">
+    <div className="add-col-card">
       <input
         className="input"
         autoFocus

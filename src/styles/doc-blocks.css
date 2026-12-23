@@ -4,13 +4,13 @@
   border-radius: 15px;
   background: linear-gradient(180deg, var(--sheen), transparent 42%), var(--glass-soft);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight), 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
   overflow: hidden;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .doc-table-card.selected {
   border-color: var(--accent);
-  box-shadow: var(--highlight), 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(0, 0, 0, 0.2);
 }
 .dt-scroll {
   width: 100%;
@@ -177,7 +177,6 @@
   border: 1px solid var(--stroke);
   border-left-width: 3px;
   background: var(--glass-soft);
-  box-shadow: var(--highlight);
   transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
 }
 .doc-callout.tone-idea {
@@ -201,7 +200,7 @@
   background: linear-gradient(135deg, rgba(10, 132, 255, 0.15), rgba(10, 132, 255, 0.04) 65%), var(--glass-soft);
 }
 .doc-callout.selected {
-  box-shadow: var(--highlight), 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .doc-callout-icon {
   flex: none;

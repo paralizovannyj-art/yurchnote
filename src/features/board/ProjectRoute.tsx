@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Minus, Pencil, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Diamond, GripVertical, Pencil, Plus, X } from 'lucide-react'
 import { usePick, byPos } from '../../store'
 import { plural } from '../../lib/plural'
 import { uid } from '../../lib/positions'
 import { effectiveTaskStageId } from '../../lib/tasks'
 import type { Checkpoint, Milestone, StageStatus } from '../../data/types'
+
+const ROUTE_OPEN_KEY = 'yurchnote-route-open'
 
 const STATUS_LABEL: Record<StageStatus, string> = {
   done: 'Завершён',
@@ -100,6 +102,7 @@ function CollapsedStagePill({
       className={'route-mini-pill' + (selected ? ' on' : '') + (isOver ? ' drop-over' : '')}
       style={{ ['--stage-color' as string]: stage.color }}
       onClick={onSelect}
+      aria-pressed={selected}
       title={`${stage.title} · ${doneTasks}/${totalTasks}`}
     >
       <span className={'route-mini-orb ' + stage.status}>
@@ -116,7 +119,6 @@ function StageNode({
   index,
   selected,
   selectedCpId,
-  compact,
   isDraggingTask,
   totalTasks,
   doneTasks,
@@ -131,7 +133,6 @@ function StageNode({
   index: number
   selected: boolean
   selectedCpId: string | null
-  compact: boolean
   isDraggingTask: boolean
   totalTasks: number
   doneTasks: number
@@ -172,12 +173,6 @@ function StageNode({
     setAddingCp(false)
   }
 
-  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect()
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`)
-    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`)
-  }
-
   return (
     <div
       ref={(el) => {
@@ -193,11 +188,9 @@ function StageNode({
         'stage-node ' + stage.status +
         (selected ? ' selected' : '') +
         (isDragging ? ' dragging' : '') +
-        (isOver ? ' drop-over' : '') +
-        (compact ? ' compact' : '')
+        (isOver ? ' drop-over' : '')
       }
       onClick={onSelectStage}
-      onPointerMove={handlePointerMove}
     >
       <div ref={setDropRef} className="stage-drop-inner">
         <div className="stage-top">
@@ -219,7 +212,7 @@ function StageNode({
         </div>
 
         <div className="stage-title">{stage.title}</div>
-        {!compact && stage.description && <div className="stage-desc" title={stage.description}>{stage.description}</div>}
+        {stage.description && <div className="stage-desc" title={stage.description}>{stage.description}</div>}
 
         <div className="stage-prog-wrap">
           <div className="stage-prog"><div style={{ width: pct + '%', background: stage.color }} /></div>
@@ -229,49 +222,46 @@ function StageNode({
           </div>
         </div>
 
-        {!compact && (
-          <div className="stage-cps" onClick={(e) => e.stopPropagation()}>
-            {checkpoints.map((cp) => {
-              const st = taskStatsByCp.get(cp.id) ?? { total: 0, done: 0 }
-              return (
-                <CheckpointPill
-                  key={cp.id}
-                  cp={cp}
-                  selected={selectedCpId === cp.id}
-                  taskCount={st.total}
-                  doneCount={st.done}
-                  isDraggingTask={isDraggingTask}
-                  onSelect={() => onSelectCp(cp.id)}
-                  onToggleDone={() => patch('checkpoints', cp.id, { done: !cp.done })}
-                  onDelete={() => del('checkpoints', cp.id)}
-                />
-              )
-            })}
-            {addingCp ? (
-              <div className="cp-form">
-                <input
-                  className="input sm"
-                  autoFocus
-                  placeholder="Название точки"
-                  value={cpTitle}
-                  onChange={(e) => setCpTitle(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') submitCp()
-                    if (e.key === 'Escape') { setAddingCp(false); setCpTitle('') }
-                  }}
-                />
-                <button type="button" className="btn primary sm" onClick={submitCp} disabled={!cpTitle.trim()}>ОК</button>
-                <button type="button" className="icon-btn sm" onClick={() => { setAddingCp(false); setCpTitle('') }}><X size={13} /></button>
-              </div>
-            ) : (
-              <button type="button" className="cp-add" onClick={() => setAddingCp(true)}>
-                <Plus size={11} />Точка
-              </button>
-            )}
-          </div>
-        )}
+        <div className="stage-cps" onClick={(e) => e.stopPropagation()}>
+          {checkpoints.map((cp) => {
+            const st = taskStatsByCp.get(cp.id) ?? { total: 0, done: 0 }
+            return (
+              <CheckpointPill
+                key={cp.id}
+                cp={cp}
+                selected={selectedCpId === cp.id}
+                taskCount={st.total}
+                doneCount={st.done}
+                isDraggingTask={isDraggingTask}
+                onSelect={() => onSelectCp(cp.id)}
+                onToggleDone={() => patch('checkpoints', cp.id, { done: !cp.done })}
+                onDelete={() => del('checkpoints', cp.id)}
+              />
+            )
+          })}
+          {addingCp ? (
+            <div className="cp-form">
+              <input
+                className="input sm"
+                autoFocus
+                placeholder="Название точки"
+                value={cpTitle}
+                onChange={(e) => setCpTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') submitCp()
+                  if (e.key === 'Escape') { setAddingCp(false); setCpTitle('') }
+                }}
+              />
+              <button type="button" className="btn primary sm" onClick={submitCp} disabled={!cpTitle.trim()}>ОК</button>
+              <button type="button" className="icon-btn sm" onClick={() => { setAddingCp(false); setCpTitle('') }}><X size={13} /></button>
+            </div>
+          ) : (
+            <button type="button" className="cp-add" onClick={() => setAddingCp(true)}>
+              <Plus size={11} />Точка
+            </button>
+          )}
+        </div>
       </div>
-      <span className="stage-open-indicator" aria-hidden />
     </div>
   )
 }
@@ -294,8 +284,18 @@ export default function ProjectRoute({
   onEditStage: (m: Milestone) => void
 }) {
   const { milestones, checkpoints, tasks, columns, patch } = usePick('milestones', 'checkpoints', 'tasks', 'columns', 'patch')
-  const [collapsed, setCollapsed] = useState(false)
-  const [zoom, setZoom] = useState(1)
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(ROUTE_OPEN_KEY) !== '1'
+    } catch {
+      return true
+    }
+  })
+  const toggleCollapsed = () => {
+    const next = !collapsed
+    setCollapsed(next)
+    try { localStorage.setItem(ROUTE_OPEN_KEY, next ? '0' : '1') } catch { /* ignore */ }
+  }
 
   const stages = [...milestones].sort(byPos)
   const doneCols = new Set(columns.filter((c) => c.is_done).map((c) => c.id))
@@ -330,19 +330,17 @@ export default function ProjectRoute({
   }
 
   return (
-    <section className={'route-panel glass' + (collapsed ? ' collapsed' : '') + (isDraggingTask ? ' drop-hint' : '')}>
+    <section className={'route-panel' + (collapsed ? ' collapsed' : '') + (isDraggingTask ? ' drop-hint' : '')}>
       <div className="route-head">
-        <div className="route-title-group">
-          <span className="route-label">Маршрут проекта</span>
-          <div className="route-overall" title={`Выполнено ${doneProjectTasks} из ${totalProjectTasks} задач`}>
-            <div className="route-overall-bar"><div style={{ width: totalPct + '%' }} /></div>
-            <span className="route-overall-pct">{totalPct}%</span>
+        {!collapsed && (
+          <div className="route-title-group">
+            <span className="route-label">Маршрут проекта</span>
+            {isDraggingTask && <span className="route-drop-tip">Перетащите на этап, чтобы перенести задачу</span>}
           </div>
-          {isDraggingTask && <span className="route-drop-tip">Перетащите на этап, чтобы перенести задачу</span>}
-        </div>
+        )}
 
         {collapsed && stages.length > 0 && (
-          <div className="route-mini-stages" role="tablist" aria-label="Этапы проекта">
+          <div className="route-mini-stages" role="group" aria-label="Этапы проекта">
             {stages.map((m, i) => {
               const st = taskStatsByStage.get(m.id) ?? { total: 0, done: 0 }
               return (
@@ -362,19 +360,20 @@ export default function ProjectRoute({
         )}
 
         <div className="route-tools">
-          {!collapsed && (
-            <div className="zoom-ctrl" title="Масштаб маршрута">
-              <button type="button" className="icon-btn sm" onClick={() => setZoom((z) => Math.max(0.85, +(z - 0.1).toFixed(2)))} disabled={zoom <= 0.85}><Minus size={13} /></button>
-              <span>{Math.round(zoom * 100)}%</span>
-              <button type="button" className="icon-btn sm" onClick={() => setZoom((z) => Math.min(1.15, +(z + 0.1).toFixed(2)))} disabled={zoom >= 1.15}><Plus size={13} /></button>
-            </div>
+          <div className="route-overall" title={`Выполнено ${doneProjectTasks} из ${totalProjectTasks} задач`}>
+            <div className="route-overall-bar"><div style={{ width: totalPct + '%' }} /></div>
+            <span className="route-overall-pct">{totalPct}%</span>
+          </div>
+          {(!collapsed || stages.length === 0) && (
+            <button type="button" className="btn sm" onClick={onAddStage}><Plus size={13} />Этап</button>
           )}
-          <button type="button" className="btn sm" onClick={onAddStage}><Plus size={13} />Этап</button>
           <button
             type="button"
             className="icon-btn sm"
-            onClick={() => setCollapsed((c) => !c)}
-            title={collapsed ? 'Развернуть маршрут' : 'Свернуть маршрут'}
+            onClick={toggleCollapsed}
+            title={collapsed ? 'Показать этапы подробно' : 'Свернуть маршрут'}
+            aria-label={collapsed ? 'Показать этапы подробно' : 'Свернуть маршрут'}
+            aria-expanded={!collapsed}
           >
             {collapsed ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
           </button>
@@ -389,19 +388,12 @@ export default function ProjectRoute({
             </div>
           ) : (
             <SortableContext items={stages.map((s) => 'stage:' + s.id)} strategy={horizontalListSortingStrategy}>
-              <div className="route-track" style={{ ['--route-zoom' as string]: zoom }}>
+              <div className="route-track">
                 {stages.map((m, i) => {
                   const st = taskStatsByStage.get(m.id) ?? { total: 0, done: 0 }
                   const cps = checkpoints.filter((c) => c.milestone_id === m.id).sort(byPos)
                   const nextStage = stages[i + 1]
-                  const connClass =
-                    m.status === 'done' && nextStage?.status === 'done'
-                      ? 'done'
-                      : m.status === 'done' && nextStage?.status === 'active'
-                        ? 'active'
-                        : m.status === 'active'
-                          ? 'active-out'
-                          : 'upcoming'
+                  const connClass = m.status === 'upcoming' || nextStage?.status === 'upcoming' ? 'upcoming' : ''
                   return (
                     <div key={m.id} className="route-slot">
                       <StageNode
@@ -409,7 +401,6 @@ export default function ProjectRoute({
                         index={i}
                         selected={activeStageId === m.id}
                         selectedCpId={selectedCpId}
-                        compact={zoom <= 0.85}
                         isDraggingTask={isDraggingTask}
                         totalTasks={st.total}
                         doneTasks={st.done}

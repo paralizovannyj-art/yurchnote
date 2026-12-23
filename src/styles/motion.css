@@ -1,6 +1,5 @@
-/* ===== Живое стекло и микро-анимации ===== */
+/* ===== Микро-анимации ===== */
 
-/* Курсорный световой блик и подсветка стеклянной грани на карточках и этапах */
 .card,
 .stage-node {
   position: relative;
@@ -11,69 +10,6 @@
   position: relative;
   z-index: 1;
 }
-.card::before,
-.stage-node::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  background: radial-gradient(
-    220px circle at var(--mx, 50%) var(--my, 0%),
-    rgba(255, 255, 255, 0.22),
-    rgba(120, 185, 255, 0.08) 42%,
-    transparent 70%
-  );
-  transition: opacity 200ms ease;
-}
-[data-theme='light'] .card::before,
-[data-theme='light'] .stage-node::before {
-  background: radial-gradient(
-    220px circle at var(--mx, 50%) var(--my, 0%),
-    rgba(255, 255, 255, 0.95),
-    rgba(0, 122, 255, 0.12) 42%,
-    transparent 72%
-  );
-}
-.card:not(.just-done)::after,
-.stage-node::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  pointer-events: none;
-  z-index: 2;
-  opacity: 0;
-  background: radial-gradient(
-    150px circle at var(--mx, 50%) var(--my, 0%),
-    rgba(255, 255, 255, 0.55),
-    rgba(120, 190, 255, 0.22) 45%,
-    transparent 72%
-  );
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  transition: opacity 200ms ease;
-}
-[data-theme='light'] .card:not(.just-done)::after,
-[data-theme='light'] .stage-node::after {
-  background: radial-gradient(
-    150px circle at var(--mx, 50%) var(--my, 0%),
-    rgba(0, 122, 255, 0.45),
-    rgba(255, 255, 255, 0.7) 45%,
-    transparent 72%
-  );
-}
-.card:hover:not(.dragging):not(.overlay)::before,
-.card:hover:not(.dragging):not(.overlay):not(.just-done)::after,
-.stage-node:hover:not(.dragging):not(.overlay)::before,
-.stage-node:hover:not(.dragging):not(.overlay)::after {
-  opacity: 1;
-}
-
 /* Подсветка и анимация завершения в «Готово» */
 .col.col-done.over {
   border-color: rgba(48, 209, 88, 0.55);
@@ -134,7 +70,6 @@
   }
   100% {
     transform: scale(1);
-    box-shadow: var(--highlight);
   }
 }
 @keyframes doneSweep {

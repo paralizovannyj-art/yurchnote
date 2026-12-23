@@ -27,7 +27,6 @@ const byNotePos = (a: Note, b: Note) =>
 export default function NotesPage() {
   const { notes, note_folders, add, patch, del, me, toast } = usePick('notes', 'note_folders', 'add', 'patch', 'del', 'me', 'toast')
   const [q, setQ] = useState('')
-  const [folderFilter, setFolderFilter] = useState<string>('') // '' = all, '__none__' = uncategorized, or folder.id
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({})
   const [listHidden, setListHidden] = useState(() => localStorage.getItem('notes-list-hidden') === '1')
   const [sel, setSel] = useState<string | null>(() => consumePendingNoteId())
@@ -47,7 +46,6 @@ export default function NotesPage() {
       consumePendingNoteId()
       setSel(noteId)
       setQ('')
-      setFolderFilter('')
       const target = useStore.getState().notes.find((n) => n.id === noteId)
       if (target?.folder_id) {
         setCollapsedFolders((prev) => ({ ...prev, [target.folder_id!]: false }))
@@ -56,12 +54,6 @@ export default function NotesPage() {
     window.addEventListener(OPEN_NOTE_EVENT, onOpenNote)
     return () => window.removeEventListener(OPEN_NOTE_EVENT, onOpenNote)
   }, [])
-
-  useEffect(() => {
-    if (folderFilter && folderFilter !== '__none__' && !folderIdSet.has(folderFilter)) {
-      setFolderFilter('')
-    }
-  }, [folderFilter, folderIdSet])
 
   const isDraggingNote = !!dragId && dragId.startsWith('note:')
   const dragNote = isDraggingNote ? notes.find((n) => n.id === dragId.slice(5)) : undefined
@@ -124,21 +116,15 @@ export default function NotesPage() {
       .filter((n) => {
         const fid = effectiveFolderId(n)
         const folderObj = fid ? folders.find((f) => f.id === fid) : undefined
-        const matchesFilter =
-          !folderFilter ||
-          (folderFilter === '__none__' ? fid === null : fid === folderFilter)
         const searchableBody = unescapeMarkdown(stripNoteSyntax(noteMarkdown(n.content)))
-        const matchesQuery =
-          !query ||
+        return !query ||
           (n.title + ' ' + searchableBody + ' ' + (folderObj?.name ?? '')).toLowerCase().includes(query)
-        return matchesFilter && matchesQuery
       })
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || byNotePos(a, b))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [notes, q, folderFilter, folders, folderIdSet])
+  }, [notes, q, folders, folderIdSet])
 
   const pinnedNotes = useMemo(() => filtered.filter((n) => n.pinned), [filtered])
-  const uncategorizedAll = useMemo(() => notes.filter((n) => effectiveFolderId(n) === null), [notes, folderIdSet]) // eslint-disable-line react-hooks/exhaustive-deps
   const uncategorizedVisible = useMemo(() => filtered.filter((n) => !n.pinned && effectiveFolderId(n) === null), [filtered, folderIdSet]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const notesByFolder = useMemo(() => {
@@ -155,18 +141,12 @@ export default function NotesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filtered, folderIdSet])
 
-  const visibleFolders = useMemo(() => {
-    if (folderFilter === '__none__') return []
-    if (folderFilter) return folders.filter((f) => f.id === folderFilter)
-    return folders
-  }, [folders, folderFilter])
-
   const current = notes.find((n) => n.id === sel) ?? filtered[0]
 
   const createNote = (folderId?: string | null) => {
     const targetId = folderId !== undefined
       ? folderId
-      : (folderFilter && folderFilter !== '__none__' ? folderFilter : folders[0]?.id ?? null)
+      : (current ? effectiveFolderId(current) : folders[0]?.id ?? null)
     const folderObj = targetId ? folders.find((f) => f.id === targetId) : undefined
     const group = getGroupNotes(false, folderObj?.id ?? null)
     const nextPos = group.length ? Math.max(...group.map((n) => n.position ?? 0)) + 1 : 1
@@ -240,7 +220,6 @@ export default function NotesPage() {
     const count = notes.filter((n) => n.folder_id === folder.id).length
     if (count === 0) {
       del('note_folders', folder.id)
-      if (folderFilter === folder.id) setFolderFilter('')
       return
     }
     setDeletingFolder(folder)
@@ -397,41 +376,6 @@ export default function NotesPage() {
                 </button>
               </div>
 
-              <div className="folder-chips">
-                <button type="button" className={'filter-chip' + (!folderFilter ? ' on' : '')} onClick={() => setFolderFilter('')}>
-                  Все
-                </button>
-                {folders.map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={'filter-chip' + (folderFilter === f.id ? ' on' : '')}
-                    onClick={() => setFolderFilter(folderFilter === f.id ? '' : f.id)}
-                  >
-                    <span className="dot" style={{ background: f.color, width: 6, height: 6 }} />
-                    {f.name}
-                  </button>
-                ))}
-                {uncategorizedAll.length > 0 && (
-                  <button
-                    type="button"
-                    className={'filter-chip' + (folderFilter === '__none__' ? ' on' : '')}
-                    onClick={() => setFolderFilter(folderFilter === '__none__' ? '' : '__none__')}
-                  >
-                    Без папки
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="filter-chip folder-chip-add"
-                  onClick={() => setFolderModal({ folder: null })}
-                  title="Создать папку"
-                  aria-label="Создать папку"
-                >
-                  <Plus size={11} />
-                </button>
-              </div>
-
               <DndContext
                 sensors={sensors}
                 collisionDetection={collisionDetection}
@@ -467,8 +411,8 @@ export default function NotesPage() {
                     </DropSection>
                   )}
 
-                  <SortableContext items={visibleFolders.map((f) => 'folder:' + f.id)} strategy={verticalListSortingStrategy}>
-                    {visibleFolders.map((f) => (
+                  <SortableContext items={folders.map((f) => 'folder:' + f.id)} strategy={verticalListSortingStrategy}>
+                    {folders.map((f) => (
                       <SortableFolderGroup
                         key={f.id}
                         folder={f}
@@ -488,7 +432,7 @@ export default function NotesPage() {
                     ))}
                   </SortableContext>
 
-                  {(uncategorizedVisible.length > 0 || folderFilter === '__none__' || isDraggingNote) && (
+                  {(uncategorizedVisible.length > 0 || isDraggingNote) && (
                     <DropSection id="drop-folder:none" disabled={!isDraggingNote}>
                       {() => {
                         const isCollapsed = !!collapsedFolders['__none__']
@@ -565,7 +509,6 @@ export default function NotesPage() {
               onSelectNote={(noteId) => {
                 setSel(noteId)
                 setQ('')
-                setFolderFilter('')
               }}
             />
           ) : (
@@ -617,10 +560,7 @@ export default function NotesPage() {
           folder={deletingFolder}
           noteCount={notes.filter((n) => n.folder_id === deletingFolder.id).length}
           otherFolders={folders.filter((f) => f.id !== deletingFolder.id)}
-          onClose={() => {
-            if (folderFilter === deletingFolder.id) setFolderFilter('')
-            setDeletingFolder(null)
-          }}
+          onClose={() => setDeletingFolder(null)}
         />
       )}
     </>

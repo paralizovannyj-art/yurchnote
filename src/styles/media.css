@@ -10,7 +10,7 @@
   margin: 8px 0;
   border-radius: 14px;
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight), 0 6px 20px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
   object-fit: contain;
   background: rgba(0, 0, 0, 0.14);
   cursor: zoom-in;
@@ -19,7 +19,7 @@
 .md-img:hover {
   transform: translateY(-1px);
   border-color: var(--accent);
-  box-shadow: var(--highlight), 0 12px 28px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
 }
 .comment .bubble .md-img { max-height: 220px; }
 

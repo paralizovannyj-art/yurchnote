@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  DndContext, DragOverlay, closestCenter, closestCorners, pointerWithin, useDroppable, type CollisionDetection,
+  DndContext, DragOverlay, closestCenter, closestCorners, pointerWithin, type CollisionDetection,
   type DragEndEvent, type DragOverEvent, type DragStartEvent,
 } from '@dnd-kit/core'
 import { SortableContext, horizontalListSortingStrategy, arrayMove } from '@dnd-kit/sortable'
@@ -9,7 +9,7 @@ import { useDragSensors } from '../../lib/dragSensors'
 import { unescapeMarkdown } from '../../lib/markdownText'
 import { stripNoteSyntax } from '../../lib/textColors'
 import {
-  Check, ChevronLeft, ChevronRight, Diamond, Image, Plus, Search, Tag, X,
+  Check, Diamond, Image, Search, Settings2, SlidersHorizontal, X,
 } from 'lucide-react'
 import { usePick, byPos } from '../../store'
 import { posBetween } from '../../lib/positions'
@@ -18,6 +18,7 @@ import {
   setStoredActiveStageId,
 } from '../../lib/tasks'
 import { Avatar, useOpenTask } from '../../components/ui'
+import { PopMenu } from '../../components/PopMenu'
 import LabelsModal from './LabelsModal'
 import MilestoneModal from './MilestoneModal'
 import ProjectRoute from './ProjectRoute'
@@ -29,54 +30,8 @@ const COVERS_STORAGE_KEY = 'yurchnote-board-covers'
 
 function extractDropStageId(id: string): string | null {
   if (id.startsWith('drop-stage:')) return id.slice(11)
-  if (id.startsWith('drop-stage-tab:')) return id.slice(15)
   if (id.startsWith('drop-stage-mini:')) return id.slice(16)
   return null
-}
-
-function StageSwitcherTab({
-  stage,
-  active,
-  totalTasks,
-  isDraggingTask,
-  onSelect,
-}: {
-  stage: Milestone
-  active: boolean
-  totalTasks: number
-  isDraggingTask: boolean
-  onSelect: () => void
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: 'drop-stage-tab:' + stage.id, disabled: !isDraggingTask })
-  const btnRef = useRef<HTMLButtonElement | null>(null)
-
-  useEffect(() => {
-    if (active && btnRef.current) {
-      btnRef.current.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' })
-    }
-  }, [active])
-
-  return (
-    <button
-      ref={(el) => {
-        btnRef.current = el
-        setNodeRef(el)
-      }}
-      type="button"
-      role="tab"
-      aria-selected={active}
-      className={'stage-tab' + (active ? ' on' : '') + (isOver ? ' drop-over' : '')}
-      style={{ ['--stage-color' as string]: stage.color }}
-      onClick={onSelect}
-      title={stage.title}
-    >
-      <span className={'stage-tab-dot ' + stage.status} style={stage.status === 'done' ? undefined : { background: stage.color }}>
-        {stage.status === 'done' && <Check size={9} />}
-      </span>
-      <span className="stage-tab-title">{stage.title}</span>
-      <span className="stage-tab-count">{totalTasks}</span>
-    </button>
-  )
 }
 
 export default function BoardPage() {
@@ -94,6 +49,8 @@ export default function BoardPage() {
   const [assignee, setAssignee] = useState('')
   const [labelFilter, setLabelFilter] = useState('')
   const [labelsModalOpen, setLabelsModalOpen] = useState(false)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const filterBtnRef = useRef<HTMLButtonElement>(null)
   const [colMenu, setColMenu] = useState<{ colId: string; x: number; y: number } | null>(null)
   const [renamingColId, setRenamingColId] = useState<string | null>(null)
   const [addTriggers, setAddTriggers] = useState<Record<string, number>>({})
@@ -129,7 +86,6 @@ export default function BoardPage() {
     () => stages.findIndex((m) => m.id === activeStageId),
     [stages, activeStageId],
   )
-  const activeStage = activeStageIndex >= 0 ? stages[activeStageIndex] : null
   const selectedCp = useMemo(
     () => (selectedCpId ? checkpoints.find((c) => c.id === selectedCpId && c.milestone_id === activeStageId) ?? null : null),
     [checkpoints, selectedCpId, activeStageId],
@@ -224,15 +180,6 @@ export default function BoardPage() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [stages, activeStageIndex, selectStage])
-
-  const taskCountByStage = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const t of tasks) {
-      const sid = effectiveTaskStageId(t, stages)
-      if (sid) map.set(sid, (map.get(sid) ?? 0) + 1)
-    }
-    return map
-  }, [tasks, stages])
 
   const isDraggingStage = !!dragId && dragId.startsWith('stage:')
   const isDraggingCol = !!dragId && dragId.startsWith('sort-col:')
@@ -446,140 +393,94 @@ export default function BoardPage() {
         />
 
         <div className="board-controls">
-          {stages.length > 0 && (
-            <div className="stage-switcher" role="region" aria-label="Переключение этапов">
-              {stages.length > 1 && (
-                <button
-                  type="button"
-                  className="stage-switcher-nav"
-                  disabled={activeStageIndex <= 0}
-                  onClick={() => activeStageIndex > 0 && selectStage(stages[activeStageIndex - 1].id)}
-                  title="Предыдущий этап (Alt+←)"
-                  aria-label="Предыдущий этап"
-                >
-                  <ChevronLeft size={14} />
-                </button>
-              )}
-
-              <div className="stage-switcher-track" role="tablist" aria-label="Этапы">
-                {stages.map((m) => (
-                  <StageSwitcherTab
-                    key={m.id}
-                    stage={m}
-                    active={m.id === activeStageId}
-                    totalTasks={taskCountByStage.get(m.id) ?? 0}
-                    isDraggingTask={isDraggingTask}
-                    onSelect={() => selectStage(m.id)}
-                  />
-                ))}
-              </div>
-
-              {stages.length > 1 && (
-                <button
-                  type="button"
-                  className="stage-switcher-nav"
-                  disabled={activeStageIndex < 0 || activeStageIndex >= stages.length - 1}
-                  onClick={() => activeStageIndex >= 0 && activeStageIndex < stages.length - 1 && selectStage(stages[activeStageIndex + 1].id)}
-                  title="Следующий этап (Alt+→)"
-                  aria-label="Следующий этап"
-                >
-                  <ChevronRight size={14} />
-                </button>
-              )}
-
-              <button
-                type="button"
-                className="stage-switcher-add"
-                onClick={() => setEditingStage('new')}
-                title="Новый этап"
-                aria-label="Добавить этап"
-              >
-                <Plus size={13} />
-              </button>
-            </div>
-          )}
-
-          {selectedCp && (
-            <button
-              type="button"
-              className="filter-chip on"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-              onClick={() => setSelectedCpId(null)}
-              title="Показать все задачи этапа"
-            >
-              <Diamond size={11} />
-              <span>{selectedCp.title}</span>
-              <X size={12} />
-            </button>
-          )}
-
           <div className="search">
             <Search size={14} />
             <input
               data-search
               className="input"
-              placeholder={activeStage ? `Поиск в «${activeStage.title}» ( / )` : 'Поиск задач ( / )'}
+              placeholder={activeStageId ? 'Поиск в этапе ( / )' : 'Поиск задач ( / )'}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
 
           <div className="avatar-filter" role="group" aria-label="Фильтр по исполнителю">
-            <button type="button" className={'filter-chip' + (!assignee ? ' on' : '')} onClick={() => setAssignee('')}>Все</button>
-            {profiles.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                className={'avatar-pill' + (assignee === p.id ? ' on' : '')}
-                onClick={() => setAssignee(assignee === p.id ? '' : p.id)}
-                title={p.name}
-              >
-                <Avatar user={p} size={20} />
-                <span>{p.name}</span>
-              </button>
-            ))}
+            {profiles.map((p) => {
+              const on = assignee === p.id
+              const label = on ? `${p.name}: показать задачи всех` : `Только задачи: ${p.name}`
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  className={'avatar-pill' + (on ? ' on' : '') + (assignee && !on ? ' off' : '')}
+                  onClick={() => setAssignee(on ? '' : p.id)}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={on}
+                >
+                  <Avatar user={p} size={24} />
+                </button>
+              )
+            })}
           </div>
 
-          <div className="board-right-toggles">
-            <button
-              type="button"
-              className={'filter-chip' + (activeFilterLabel ? ' on' : '')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={() => setLabelsModalOpen(true)}
-              title="Управление метками и фильтр по метке"
-            >
-              {activeFilterLabel ? (
-                <span className="dot" style={{ background: activeFilterLabel.color }} />
-              ) : (
-                <Tag size={13} />
+          {selectedCp && (
+            <button type="button" className="filter-chip active-filter" onClick={() => setSelectedCpId(null)} title="Показать все задачи этапа">
+              <Diamond size={11} />
+              <span>{selectedCp.title}</span>
+              <X size={12} />
+            </button>
+          )}
+          {activeFilterLabel && (
+            <button type="button" className="filter-chip active-filter" onClick={() => setLabelFilter('')} title="Сбросить фильтр по метке">
+              <span className="dot" style={{ background: activeFilterLabel.color }} />
+              <span>{activeFilterLabel.name}</span>
+              <X size={12} />
+            </button>
+          )}
+
+          <button
+            ref={filterBtnRef}
+            type="button"
+            className="btn sm board-filter-btn"
+            onClick={() => setFilterOpen((v) => !v)}
+            aria-haspopup="menu"
+            aria-expanded={filterOpen}
+            aria-label="Фильтр"
+          >
+            <SlidersHorizontal size={13} /><span>Фильтр</span>
+          </button>
+          {filterOpen && filterBtnRef.current && (
+            <PopMenu anchor={filterBtnRef.current} label="Фильтр доски" onClose={() => setFilterOpen(false)}>
+              {labels.length > 0 && (
+                <div className="filter-labels">
+                  <span className="ctx-label">Метка</span>
+                  {labels.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      className="ctx-item"
+                      role="menuitemradio"
+                      aria-checked={labelFilter === l.id}
+                      onClick={() => { setLabelFilter(labelFilter === l.id ? '' : l.id); setFilterOpen(false) }}
+                    >
+                      <span className="dot" style={{ background: l.color }} />
+                      <span className="ctx-text">{l.name}</span>
+                      {labelFilter === l.id && <Check size={13} />}
+                    </button>
+                  ))}
+                </div>
               )}
-              <span>{activeFilterLabel ? activeFilterLabel.name : 'Метки'}</span>
-              {activeFilterLabel ? (
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="chip-clear-x"
-                  title="Сбросить фильтр по метке"
-                  onClick={(e) => { e.stopPropagation(); setLabelFilter('') }}
-                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setLabelFilter('') } }}
-                >
-                  <X size={12} />
-                </span>
-              ) : labels.length > 0 ? (
-                <span className="muted" style={{ fontSize: 11 }}>{labels.length}</span>
-              ) : null}
-            </button>
-            <button
-              type="button"
-              className={'filter-chip' + (showCovers ? ' on' : '')}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-              onClick={toggleCovers}
-              title={showCovers ? 'Скрыть мини-обложки на карточках' : 'Показывать мини-обложки на карточках'}
-            >
-              <Image size={13} />
-              <span>Обложки</span>
-            </button>
-          </div>
+              <button type="button" className="ctx-item" role="menuitem" onClick={() => { setFilterOpen(false); setLabelsModalOpen(true) }}>
+                <Settings2 size={14} /><span>Настроить метки…</span>
+              </button>
+              <div className="ctx-sep" />
+              <button type="button" className="ctx-item" role="menuitemcheckbox" aria-checked={showCovers} onClick={toggleCovers}>
+                <Image size={14} /><span className="ctx-text">Обложки на карточках</span>
+                {showCovers && <Check size={13} />}
+              </button>
+            </PopMenu>
+          )}
         </div>
 
         <div className="board-wrap">
@@ -661,11 +562,7 @@ export default function BoardPage() {
       )}
 
       {labelsModalOpen && (
-        <LabelsModal
-          activeFilterId={labelFilter}
-          onSelectFilter={setLabelFilter}
-          onClose={() => setLabelsModalOpen(false)}
-        />
+        <LabelsModal onClose={() => setLabelsModalOpen(false)} />
       )}
 
       {editingStage && (

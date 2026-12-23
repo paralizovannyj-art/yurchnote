@@ -276,7 +276,7 @@ function Inner({
             <div className="task-view-pills">
               {col && (
                 <span className={'task-status-pill' + (col.is_done ? ' done' : '')}>
-                  {col.is_done ? <Check size={12} /> : <span className="dot" style={{ background: 'var(--accent)' }} />}
+                  {col.is_done ? <Check size={12} /> : <span className="dot" style={{ background: 'var(--muted)' }} />}
                   {col.title}
                 </span>
               )}
@@ -429,7 +429,7 @@ function Inner({
               onUploadingChange={setCommentUploading}
               onSubmitShortcut={addComment}
               variant="comment"
-              placeholder="Написать комментарий… «@» — позвать участника. Вставляйте фото, видео и звук (Ctrl+V или перетаскиванием), Ctrl+Enter — отправить"
+              placeholder="Написать комментарий…"
               editorApiRef={commentEditorRef}
             />
             <div className="row-actions" style={{ alignItems: 'center' }}>
@@ -443,7 +443,7 @@ function Inner({
               >
                 <Paperclip size={13} />Медиа
               </button>
-              <button type="button" className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUploading}>
+              <button type="button" className="btn primary sm" onClick={addComment} disabled={!comment.trim() || commentUploading} title="Отправить (Ctrl+Enter)">
                 {commentUploading ? 'Загрузка…' : 'Отправить'}
               </button>
             </div>

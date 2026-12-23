@@ -98,7 +98,7 @@
   -webkit-backdrop-filter: blur(32px) saturate(190%);
   backdrop-filter: blur(32px) saturate(190%);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight), 0 18px 44px rgba(0, 0, 0, 0.36);
+  box-shadow: var(--glass-edge), 0 18px 44px rgba(0, 0, 0, 0.36);
   animation: ctxPop 140ms cubic-bezier(0.2, 0.9, 0.3, 1.1);
 }
 .gdd-title {
@@ -208,7 +208,6 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   border-radius: var(--r1);
   background: var(--glass-soft);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight);
   transition: border-color var(--t), box-shadow var(--t);
 }
 .rich-editor.variant-field:focus-within,
@@ -236,10 +235,10 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
   /* Почти непрозрачный: вложенный backdrop-filter внутри .note-editor текст не размывает */
   background: var(--toolbar-bg);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight), 0 8px 24px rgba(0, 0, 0, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
 }
 [data-theme='light'] .rich-toolbar {
-  box-shadow: var(--highlight), 0 8px 22px rgba(25, 35, 70, 0.12);
+  box-shadow: 0 8px 22px rgba(25, 35, 70, 0.12);
 }
 .rich-editor.variant-field .rich-toolbar {
   top: 4px;
@@ -512,5 +511,5 @@ textarea.gdd-title { display: block; resize: none; overflow: hidden; font-family
 }
 .ProseMirror-focused .doc-audio-block.selected .glass-audio {
   border-color: var(--accent);
-  box-shadow: var(--highlight), 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 8px 24px rgba(0, 0, 0, 0.18);
 }

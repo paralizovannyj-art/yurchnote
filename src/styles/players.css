@@ -59,13 +59,13 @@
   border-radius: 16px;
   background: linear-gradient(180deg, var(--sheen), transparent 55%), var(--glass-soft);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight), 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
   user-select: none;
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }
 .glass-audio.playing {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--stroke));
-  box-shadow: var(--highlight), 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent), 0 8px 24px rgba(10, 132, 255, 0.16);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 24%, transparent), 0 8px 24px rgba(10, 132, 255, 0.16);
 }
 .glass-audio.uploading { opacity: 0.78; }
 .glass-audio-play {

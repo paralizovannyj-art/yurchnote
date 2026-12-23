@@ -10,7 +10,8 @@
       try {
         var d = document.documentElement;
         d.dataset.theme = localStorage.getItem('theme') || 'dark';
-        d.dataset.atmosphere = localStorage.getItem('atmosphere') || 'nebula';
+        var old = localStorage.getItem('atmosphere');
+        d.dataset.atmosphere = localStorage.getItem('background') || (old && old !== 'nebula' ? old : 'mono');
         var tr = Number(localStorage.getItem('glass-transparency'));
         if (tr >= 15 && tr <= 88) d.style.setProperty('--g-alpha', ((100 - tr) / 100).toFixed(2));
       } catch (e) {}

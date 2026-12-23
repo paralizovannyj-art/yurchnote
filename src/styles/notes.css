@@ -15,23 +15,6 @@
   overflow-y: auto;
   padding-right: 2px;
 }
-.folder-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-bottom: 10px;
-}
-.folder-chips .filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  padding: 2px 8px;
-}
-.folder-chip-add {
-  padding: 2px 7px !important;
-  color: var(--muted);
-}
 .folder-group {
   display: flex;
   flex-direction: column;
@@ -237,7 +220,6 @@
   vertical-align: baseline;
   background: var(--glass-soft);
   border: 1px solid var(--stroke);
-  box-shadow: var(--highlight);
   color: var(--text);
   cursor: pointer;
   transition: var(--t);

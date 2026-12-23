@@ -2,12 +2,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSyncedText } from '../../lib/useSyncedText'
 import {
-  Check, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoveVertical,
+  Check, History, Image as ImageIcon, Link2, ListTree, Maximize2, Minimize2, MoreHorizontal, MoveVertical,
   PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Trash2, Upload,
 } from 'lucide-react'
 import { api } from '../../data'
 import { usePick, useStore } from '../../store'
 import { ConfirmDialog, prio, useOpenTask } from '../../components/ui'
+import { PopMenu } from '../../components/PopMenu'
 import { EmojiPicker } from '../../components/EmojiPicker'
 import { LazyRichDocEditor, type DocHeading, type RichEditorHandle } from '../../components/editor/LazyRichDocEditor'
 import { relTime } from '../../lib/dates'
@@ -53,6 +54,8 @@ export function NoteEditor({
   const canvasRef = useRef<HTMLDivElement>(null)
   const [headings, setHeadings] = useState<DocHeading[]>([])
   const showToc = tocOpen ?? (!narrowToc && headings.length > 0)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuBtnRef = useRef<HTMLButtonElement>(null)
   const [iconPicker, setIconPicker] = useState(false)
   const [iconPos, setIconPos] = useState({ left: 24, top: 96 })
   const [coverPicker, setCoverPicker] = useState(false)
@@ -382,7 +385,7 @@ export function NoteEditor({
 
         <div className="gdd-topbar-right">
           {locked ? (
-            <button type="button" className="btn primary sm" onClick={() => setLocked(false)}>
+            <button type="button" className="btn sm" onClick={() => setLocked(false)}>
               <Pencil size={13} />Редактировать
             </button>
           ) : (
@@ -407,30 +410,32 @@ export function NoteEditor({
             {wide ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
           </button>
           <button
+            ref={menuBtnRef}
             type="button"
             className="icon-btn sm"
-            onClick={() => { flush(); setHistory(true) }}
-            title="История версий"
-            aria-label="История версий"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="Другие действия"
+            aria-label="Другие действия"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
           >
-            <History size={15} />
+            <MoreHorizontal size={15} />
           </button>
-          <button
-            type="button"
-            className="icon-btn sm"
-            onClick={() => patch('notes', note.id, { pinned: !note.pinned })}
-            title={note.pinned ? 'Открепить' : 'Закрепить'}
-          >
-            {note.pinned ? <PinOff size={15} /> : <Pin size={15} />}
-          </button>
-          <button
-            type="button"
-            className="icon-btn sm"
-            onClick={() => setConfirm(true)}
-            title="Удалить заметку"
-          >
-            <Trash2 size={15} />
-          </button>
+          {menuOpen && menuBtnRef.current && (
+            <PopMenu anchor={menuBtnRef.current} label="Действия с заметкой" onClose={() => setMenuOpen(false)}>
+              <button type="button" className="ctx-item" role="menuitem" onClick={() => { setMenuOpen(false); patch('notes', note.id, { pinned: !note.pinned }) }}>
+                {note.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+                <span>{note.pinned ? 'Открепить' : 'Закрепить'}</span>
+              </button>
+              <button type="button" className="ctx-item" role="menuitem" onClick={() => { setMenuOpen(false); flush(); setHistory(true) }}>
+                <History size={14} /><span>История версий</span>
+              </button>
+              <div className="ctx-sep" />
+              <button type="button" className="ctx-item danger" role="menuitem" onClick={() => { setMenuOpen(false); setConfirm(true) }}>
+                <Trash2 size={14} /><span>Удалить заметку</span>
+              </button>
+            </PopMenu>
+          )}
         </div>
       </div>
 

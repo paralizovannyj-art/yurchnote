@@ -11,6 +11,12 @@ export interface AtmosphereOption {
 
 export const ATMOSPHERES: AtmosphereOption[] = [
   {
+    id: 'mono',
+    label: 'Спокойный',
+    subtitle: 'Почти однотонный',
+    preview: 'linear-gradient(135deg, #2a2a30, #18181c)',
+  },
+  {
     id: 'nebula',
     label: 'Туманность',
     subtitle: 'Фиолет и неон',
@@ -28,12 +34,6 @@ export const ATMOSPHERES: AtmosphereOption[] = [
     subtitle: 'Янтарь и коралл',
     preview: 'radial-gradient(circle at 20% 25%, #f97316, transparent 62%), radial-gradient(circle at 82% 78%, #f43f5e, transparent 62%), radial-gradient(circle at 58% 48%, #a855f7, transparent 66%), #12090d',
   },
-  {
-    id: 'mono',
-    label: 'Спокойный монохром',
-    subtitle: 'Тихий графит',
-    preview: 'radial-gradient(circle at 25% 30%, rgba(148,163,184,0.65), transparent 62%), radial-gradient(circle at 80% 75%, rgba(100,116,139,0.55), transparent 62%), #0d0d10',
-  },
 ]
 
 export const DEFAULT_GLASS_TRANSPARENCY = 55
@@ -42,6 +42,17 @@ export const MAX_GLASS_TRANSPARENCY = 88
 
 function isAtmosphere(v: string | null): v is AtmosphereId {
   return v === 'nebula' || v === 'ocean' || v === 'sunset' || v === 'mono'
+}
+
+const ATMOSPHERE_KEY = 'background'
+
+// Раньше в 'atmosphere' записывалась и «Туманность» по умолчанию, поэтому она не считается выбором.
+// То же правило повторено в index.html
+function storedAtmosphere(): AtmosphereId {
+  const chosen = localStorage.getItem(ATMOSPHERE_KEY)
+  if (isAtmosphere(chosen)) return chosen
+  const old = localStorage.getItem('atmosphere')
+  return isAtmosphere(old) && old !== 'nebula' ? old : 'mono'
 }
 
 function clampTransparency(v: number): number {
@@ -69,14 +80,10 @@ export function useTheme(): ['dark' | 'light', () => void] {
 }
 
 export function useAtmosphere(): [AtmosphereId, (next: AtmosphereId) => void] {
-  const [atmo, setAtmoState] = useState<AtmosphereId>(() => {
-    const saved = localStorage.getItem('atmosphere')
-    return isAtmosphere(saved) ? saved : 'nebula'
-  })
+  const [atmo, setAtmoState] = useState<AtmosphereId>(storedAtmosphere)
 
   useEffect(() => {
     document.documentElement.dataset.atmosphere = atmo
-    localStorage.setItem('atmosphere', atmo)
   }, [atmo])
 
   useEffect(() => {
@@ -90,6 +97,7 @@ export function useAtmosphere(): [AtmosphereId, (next: AtmosphereId) => void] {
 
   const setAtmo = (next: AtmosphereId) => {
     setAtmoState(next)
+    localStorage.setItem(ATMOSPHERE_KEY, next)
     window.dispatchEvent(new CustomEvent('atmosphere-change', { detail: next }))
   }
 

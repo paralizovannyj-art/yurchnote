@@ -4,15 +4,7 @@ import { usePick } from '../../store'
 import { Modal, PALETTE, Swatches } from '../../components/ui'
 import { uid } from '../../lib/positions'
 
-export default function LabelsModal({
-  activeFilterId,
-  onSelectFilter,
-  onClose,
-}: {
-  activeFilterId?: string
-  onSelectFilter?: (labelId: string) => void
-  onClose: () => void
-}) {
+export default function LabelsModal({ onClose }: { onClose: () => void }) {
   const { labels, tasks, add, patch, del } = usePick('labels', 'tasks', 'add', 'patch', 'del')
   const [name, setName] = useState('')
   const [color, setColor] = useState(() => PALETTE[labels.length % PALETTE.length])
@@ -36,45 +28,11 @@ export default function LabelsModal({
       .filter((t) => t.label_ids.includes(id))
       .forEach((t) => patch('tasks', t.id, { label_ids: t.label_ids.filter((x) => x !== id) }))
     del('labels', id)
-    if (activeFilterId === id) onSelectFilter?.('')
     setConfirmId(null)
   }
 
   return (
     <Modal title="Метки проекта" onClose={onClose}>
-      {onSelectFilter && labels.length > 0 && (
-        <div className="field">
-          <label>Быстрый фильтр на доске</label>
-          <div className="label-picker">
-            <button
-              type="button"
-              className={'filter-chip' + (!activeFilterId ? ' on' : '')}
-              onClick={() => { onSelectFilter(''); onClose() }}
-            >
-              Все
-            </button>
-            {labels.map((l) => {
-              const on = activeFilterId === l.id
-              return (
-                <button
-                  key={l.id}
-                  type="button"
-                  className={'chip' + (on ? ' on' : '')}
-                  style={{
-                    background: l.color + '26',
-                    color: l.color,
-                    borderColor: on ? l.color : 'transparent',
-                  }}
-                  onClick={() => { onSelectFilter(on ? '' : l.id); onClose() }}
-                >
-                  {l.name}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
-
       <div className="field">
         <label>Все метки {labels.length > 0 && `· ${labels.length}`}</label>
         {labels.length === 0 ? (

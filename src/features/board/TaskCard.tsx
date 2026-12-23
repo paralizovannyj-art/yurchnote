@@ -1,7 +1,7 @@
-import { memo, useMemo, useState, type PointerEvent } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { useSortable } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { CheckCircle2, CheckSquare, Diamond, Film, Image, Maximize2, MessageSquare, Play, Volume2 } from 'lucide-react'
+import { CheckCircle2, CheckSquare, Film, Image, Maximize2, MessageSquare, Play, Volume2 } from 'lucide-react'
 import { usePick, useStore } from '../../store'
 import { extractTaskMediaSummary } from '../../lib/media'
 import { Avatar, LabelChip, prio } from '../../components/ui'
@@ -20,7 +20,7 @@ export default memo(function TaskCard({
   overlay?: boolean
   showCovers?: boolean
 }) {
-  const { profiles, labels, columns, milestones, checkpoints } = usePick('profiles', 'labels', 'columns', 'milestones', 'checkpoints')
+  const { profiles, labels, columns } = usePick('profiles', 'labels', 'columns')
   // Подписываемся на числа, а не на списки: чужие подзадачи и комментарии карточку не касаются
   const subCount = useStore((s) => s.subtasks.reduce((n, x) => n + (x.task_id === task.id ? 1 : 0), 0))
   const doneSubs = useStore((s) => s.subtasks.reduce((n, x) => n + (x.task_id === task.id && x.done ? 1 : 0), 0))
@@ -33,19 +33,15 @@ export default memo(function TaskCard({
   const media = useMemo(() => extractTaskMediaSummary(task.description), [task.description])
   const activeCover = showCovers && media.cover && failedSrc !== media.cover.src ? media.cover : null
 
-  const handlePointerMove = (e: PointerEvent<HTMLDivElement>) => {
-    if (overlay) return
-    const rect = e.currentTarget.getBoundingClientRect()
-    e.currentTarget.style.setProperty('--mx', `${e.clientX - rect.left}px`)
-    e.currentTarget.style.setProperty('--my', `${e.clientY - rect.top}px`)
-  }
-
   const user = profiles.find((p) => p.id === task.assignee_id)
   const tl = labels.filter((l) => task.label_ids.includes(l.id))
   const finished = columns.find((c) => c.id === task.column_id)?.is_done
-  const stage = milestones.find((m) => m.id === task.milestone_id)
-  const cp = checkpoints.find((c) => c.id === task.checkpoint_id)
   const p = prio(task.priority)
+  // Обычный приоритет не показываем: на карточке заметно только то, что требует внимания
+  const showPriority = task.priority === 'high' || task.priority === 'urgent'
+  const hiddenImages = !showCovers && media.imageCount > 0
+  const extraVideos = media.videoCount > 0 && activeCover?.kind !== 'video'
+  const hasMeta = showPriority || subCount > 0 || commentCount > 0 || hiddenImages || extraVideos || media.audioCount > 0 || !!user
 
   return (
     <div
@@ -64,7 +60,6 @@ export default memo(function TaskCard({
       onClick={() => onOpen(task.id)}
       {...attributes}
       {...listeners}
-      onPointerMove={handlePointerMove}
       onContextMenu={(e) => {
         if (overlay) return
         e.preventDefault()
@@ -128,60 +123,58 @@ export default memo(function TaskCard({
         </div>
       )}
 
-      {(tl.length > 0 || cp) && (
+      {tl.length > 0 && (
         <div className="card-top">
           <div className="card-labels">
-            {tl[0] && <LabelChip label={tl[0]} />}
+            <LabelChip label={tl[0]} />
             {tl.length > 1 && <span className="chip-more">+{tl.length - 1}</span>}
           </div>
-          {cp && (
-            <span className="card-stage" title={stage ? `${stage.title} · ${cp.title}` : cp.title}>
-              <Diamond size={9} style={{ color: stage?.color ?? 'var(--accent)', flex: 'none' }} />
-              <span>{cp.title}</span>
-            </span>
-          )}
         </div>
       )}
 
       <div className="card-title" style={finished ? { color: 'var(--muted)' } : undefined}>{task.title}</div>
 
-      <div className="card-meta">
-        <span className="meta-item" title={`Приоритет: ${p.label}`}>
-          <span className="dot" style={{ background: p.color }} />
-          <span>{p.label}</span>
-        </span>
-        {subCount > 0 && (
-          <span className="meta-item" title={`Подзадачи: ${doneSubs} из ${subCount}`}>
-            <CheckSquare size={12} />
-            <span>{doneSubs}/{subCount}</span>
-          </span>
-        )}
-        {commentCount > 0 && (
-          <span className="meta-item" title={`Комментарии: ${commentCount}`}>
-            <MessageSquare size={12} />
-            <span>{commentCount}</span>
-          </span>
-        )}
-        {!showCovers && media.imageCount > 0 && (
-          <span className="meta-item" title={`Изображения: ${media.imageCount}`}>
-            <Image size={12} />
-            <span>{media.imageCount}</span>
-          </span>
-        )}
-        {media.videoCount > 0 && activeCover?.kind !== 'video' && (
-          <span className="meta-item" title={`Видео: ${media.videoCount}`}>
-            <Film size={12} />
-            <span>{media.videoCount}</span>
-          </span>
-        )}
-        {media.audioCount > 0 && (
-          <span className="meta-item" title={`Аудио: ${media.audioCount}`}>
-            <Volume2 size={12} />
-            <span>{media.audioCount}</span>
-          </span>
-        )}
-        <span style={{ marginLeft: 'auto' }}><Avatar user={user} size={20} /></span>
-      </div>
+      {hasMeta && (
+        <div className="card-meta">
+          {showPriority && (
+            <span className="meta-item" title={`Приоритет: ${p.label}`}>
+              <span className="dot" style={{ background: p.color }} />
+              <span>{p.label}</span>
+            </span>
+          )}
+          {subCount > 0 && (
+            <span className="meta-item" title={`Подзадачи: ${doneSubs} из ${subCount}`}>
+              <CheckSquare size={12} />
+              <span>{doneSubs}/{subCount}</span>
+            </span>
+          )}
+          {commentCount > 0 && (
+            <span className="meta-item" title={`Комментарии: ${commentCount}`}>
+              <MessageSquare size={12} />
+              <span>{commentCount}</span>
+            </span>
+          )}
+          {hiddenImages && (
+            <span className="meta-item" title={`Изображения: ${media.imageCount}`}>
+              <Image size={12} />
+              <span>{media.imageCount}</span>
+            </span>
+          )}
+          {extraVideos && (
+            <span className="meta-item" title={`Видео: ${media.videoCount}`}>
+              <Film size={12} />
+              <span>{media.videoCount}</span>
+            </span>
+          )}
+          {media.audioCount > 0 && (
+            <span className="meta-item" title={`Аудио: ${media.audioCount}`}>
+              <Volume2 size={12} />
+              <span>{media.audioCount}</span>
+            </span>
+          )}
+          {user && <span style={{ marginLeft: 'auto' }}><Avatar user={user} size={20} /></span>}
+        </div>
+      )}
     </div>
   )
 })

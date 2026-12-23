@@ -21,7 +21,7 @@
 }
 .atmo-card.on {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft), var(--highlight);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .atmo-preview {
   position: relative;
@@ -133,10 +133,7 @@
   background: var(--glass-soft);
   border: 1px solid var(--stroke);
 }
-.team-pill.me {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
+.team-pill.me { font-weight: 650; }
 
 .rich-editor-skeleton {
   border-radius: var(--r1);
